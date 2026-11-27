@@ -3,7 +3,7 @@
 A lightweight, decentralized, GitHub-powered homebrew update manager for Nintendo Switch 2 running **kaiHEN** (`libounce`).
 
 > [!IMPORTANT]
-> **Current Implementation Status:** Specification, architecture, ADRs, build toolchain, and portable core are under active development toward `v0.1.0`. No hardware execution claims are made until verified on a physical Nintendo Switch 2 console ([`docs/device-acceptance.md`](docs/device-acceptance.md)).
+> **Current Implementation Status (`v0.1.0`):** Portable C++20 core, host test suite (`make host-test`), and Switch 2 release NRO (`make docker-build`) are implemented and verified in CI/container builds. **Physical Nintendo Switch 2 hardware testing (`Gate G1` / `Gate G2`, Issue `#7`) has not yet been executed** ([`docs/device-acceptance.md`](docs/device-acceptance.md)).
 
 ---
 

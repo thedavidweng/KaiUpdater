@@ -6,9 +6,9 @@ This document tracks verified vs. unverified behavior, explicit runtime assumpti
 
 | Layer | Status | Scope / Evidence |
 |---|---|---|
-| **Portable Core (`make host-test`)** | Pending implementation | Host unit tests on macOS / Linux (C++20) |
-| **Switch 2 Cross-Build (`make docker-build`)** | Pending implementation | Pinned `devkita64:20260219` + `libounce 20261127-1` + `audit-artifacts.sh` |
-| **Physical Switch 2 Hardware (`Gate G1 / G2`)** | **Not yet tested** | Requires physical console running `kaiHEN` ([`docs/device-acceptance.md`](device-acceptance.md)) |
+| **Portable Core & UI State (`make host-test`)** | **Verified on host** | Deterministic C++20 host suites (`test_core_foundation`, `test_repo_state`, `test_github_client`, `test_installer`, `test_updater_shell`, `test_smoke`) |
+| **Switch 2 Cross-Build (`make docker-build`)** | **Verified in container** | Pinned `devkita64:20260219` + `libounce 20261127-1`; `audit-artifacts.sh` verified `OUN0 (platform=2, ver=1)`, `NACP`, `.debug_info`/`.symtab`, zero Switch 1/`OunceVK` linkage, and TLS policy |
+| **Physical Switch 2 Hardware (`Gate G1 / G2`)** | **Not yet tested** | Tracked in Issue `#7` ([`docs/device-acceptance.md`](device-acceptance.md)); cross-compilation does **not** prove runtime compatibility |
 
 ## Explicit Runtime Assumptions Requiring Hardware Validation
 
