@@ -1,0 +1,272 @@
+#include <cassert>
+#include <chrono>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+#include <vector>
+
+#include "kaiupdater/async_worker.hpp"
+#include "kaiupdater/sha256.hpp"
+#include "kaiupdater/updater_shell.hpp"
+
+namespace {
+
+class MockWorker final : public kaiupdater::WorkerBackend {
+public:
+    bool load_called = false;
+    bool check_called = false;
+    bool cancel_called = false;
+    std::vector<std::size_t> installed_indices;
+    std::vector<kaiupdater::WorkerEvent> queued;
+
+    void start_load_inventory() override { load_called = true; }
+    void start_check_all(bool) override { check_called = true; }
+    void start_install_indices(std::vector<std::size_t> indices) override {
+        installed_indices = std::move(indices);
+    }
+    void request_cancel() override { cancel_called = true; }
+    void poll_events(std::vector<kaiupdater::WorkerEvent>& out_events) override {
+        out_events.insert(out_events.end(),
+                          std::make_move_iterator(queued.begin()),
+                          std::make_move_iterator(queued.end()));
+        queued.clear();
+    }
+};
+
+kaiupdater::ManagedAppStatus make_item(const char* name,
+                                       const char* local_ver,
+                                       const char* remote_tag,
+                                       kaiupdater::UpdateStatus st,
+                                       bool prot = false) {
+    kaiupdater::ManagedAppStatus m;
+    m.local.entry.name = name;
+    m.local.entry.repo = std::string("owner/") + name;
+    m.local.entry.canonical_target_rel = std::string("switch/") + name + "/" + name + ".nro";
+    m.local.entry.id = m.local.entry.repo + "|" + m.local.entry.canonical_target_rel;
+    m.local.effective_local_version = local_ver;
+    m.status = st;
+    m.protected_target = prot;
+    if (remote_tag && remote_tag[0]) {
+        kaiupdater::ReleaseMetadata rel;
+        rel.id = 1;
+        rel.tag_name = remote_tag;
+        rel.body = "Bug fixes";
+        m.release = rel;
+        m.selected_asset = kaiupdater::ReleaseAsset{10, std::string(name) + ".nro", "https://ex/a.nro", 100, "", ""};
+    }
+    return m;
+}
+
+void test_controller_flow() {
+    MockWorker worker;
+    kaiupdater::UpdaterController ctrl(worker);
+    assert(worker.load_called);
+    assert(ctrl.view().busy);
+
+    // Deliver InventoryLoaded with 2 apps
+    kaiupdater::WorkerEvent inv;
+    inv.kind = kaiupdater::WorkerEvent::Kind::InventoryLoaded;
+    inv.ok = true;
+    inv.apps = {
+        make_item("AppA", "0.1.0", "v0.2.0", kaiupdater::UpdateStatus::UpdateAvailable),
+        make_item("AppB", "0.3.0", "v0.2.0", kaiupdater::UpdateStatus::LocalNewer),
+    };
+    worker.queued.push_back(inv);
+
+    bool exit_req = false;
+    assert(ctrl.step(kaiupdater::InputSnapshot{}, exit_req));
+    assert(!ctrl.view().busy);
+    assert(ctrl.view().rows.size() == 2);
+
+    // Held-button boundary reset suppresses A until released
+    kaiupdater::InputSnapshot held_a;
+    held_a.boundary_reset = true;
+    held_a.a_held = true;
+    (void)ctrl.step(held_a, exit_req);
+    assert(ctrl.view().modal == kaiupdater::ModalKind::None);
+    (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
+
+    // Press X to check all
+    kaiupdater::InputSnapshot press_x;
+    press_x.x_held = true;
+    assert(ctrl.step(press_x, exit_req));
+    assert(worker.check_called);
+    assert(ctrl.view().busy);
+
+    worker.queued.push_back(kaiupdater::WorkerEvent{
+        kaiupdater::WorkerEvent::Kind::CheckFinished, 0, 2, 0, 0, true, false, "Checked 2 apps", "59/60", {}, {}, {}, 0, 0});
+    assert(ctrl.step(kaiupdater::InputSnapshot{}, exit_req));
+    assert(!ctrl.view().busy);
+
+    // Press Y to batch update (only AppA eligible)
+    kaiupdater::InputSnapshot press_y;
+    press_y.y_held = true;
+    assert(ctrl.step(press_y, exit_req));
+    assert(ctrl.view().modal == kaiupdater::ModalKind::ConfirmAction);
+    assert(ctrl.view().modal_focus_confirm);
+
+    // Press A to confirm batch update
+    (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
+    kaiupdater::InputSnapshot press_a;
+    press_a.a_held = true;
+    assert(ctrl.step(press_a, exit_req));
+    assert(worker.installed_indices.size() == 1 && worker.installed_indices[0] == 0);
+    assert(ctrl.view().modal == kaiupdater::ModalKind::Progress);
+
+    // Press B to cancel download
+    kaiupdater::InputSnapshot press_b;
+    press_b.b_held = true;
+    (void)ctrl.step(press_b, exit_req);
+    assert(worker.cancel_called);
+
+    // Finish batch and toggle ReleaseNotes via L
+    worker.queued.push_back(kaiupdater::WorkerEvent{
+        kaiupdater::WorkerEvent::Kind::BatchFinished, 0, 0, 0, 0, false, true, "Cancelled", "", {}, {}, {}, 0, 0});
+    (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
+    assert(ctrl.view().modal == kaiupdater::ModalKind::None);
+
+    kaiupdater::InputSnapshot press_l;
+    press_l.l_held = true;
+    assert(ctrl.step(press_l, exit_req));
+    assert(ctrl.view().modal == kaiupdater::ModalKind::ReleaseNotes);
+
+    // Press Plus to exit
+    kaiupdater::InputSnapshot press_plus;
+    press_plus.plus_held = true;
+    (void)ctrl.step(press_plus, exit_req);
+    assert(exit_req);
+}
+
+void write_le32_u(std::vector<std::uint8_t>& buf, std::size_t off, std::uint32_t v) {
+    buf[off] = static_cast<std::uint8_t>(v & 0xFFu);
+    buf[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    buf[off + 2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+    buf[off + 3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+}
+
+void write_le64_u(std::vector<std::uint8_t>& buf, std::size_t off, std::uint64_t v) {
+    for (int i = 0; i < 8; ++i) {
+        buf[off + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>((v >> (i * 8)) & 0xFFu);
+    }
+}
+
+std::vector<std::uint8_t> build_nro(const char* ver) {
+    constexpr std::uint32_t kNroSize = 0x200;
+    constexpr std::uint32_t kAsetHdr = 0x38;
+    constexpr std::uint32_t kNacpSize = 0x4000;
+    std::vector<std::uint8_t> buf(kNroSize + kAsetHdr + kNacpSize, 0);
+    write_le32_u(buf, 4, 0x80);
+    write_le32_u(buf, 0x10, 0x304F524Eu);
+    write_le32_u(buf, 0x18, kNroSize);
+    write_le32_u(buf, 0x80, 0x30444F4Du);
+    write_le32_u(buf, 0x80 + 0x1C, 0x304E554Fu);
+    write_le32_u(buf, 0x80 + 0x20, 2);
+    write_le32_u(buf, 0x80 + 0x24, 1);
+    write_le32_u(buf, kNroSize, 0x54455341u);
+    write_le64_u(buf, kNroSize + 24, kAsetHdr);
+    write_le64_u(buf, kNroSize + 32, kNacpSize);
+    const std::size_t nacp = kNroSize + kAsetHdr;
+    std::memcpy(buf.data() + nacp, "WorkerApp", 9);
+    std::memcpy(buf.data() + nacp + 0x3060, ver, std::strlen(ver));
+    return buf;
+}
+
+class AsyncMockHttp final : public kaiupdater::HttpClient {
+public:
+    std::string release_json;
+    std::vector<std::uint8_t> nro_bytes;
+
+    kaiupdater::HttpResponse get(const kaiupdater::HttpRequest&, const std::atomic<bool>*) override {
+        kaiupdater::HttpResponse r;
+        r.status_code = 200;
+        r.body = release_json;
+        return r;
+    }
+
+    bool download_to_file(const kaiupdater::HttpRequest&,
+                          const std::filesystem::path& dest,
+                          kaiupdater::DownloadProgressFn,
+                          const std::atomic<bool>*,
+                          kaiupdater::HttpResponse& out_response) override {
+        std::filesystem::create_directories(dest.parent_path());
+        std::ofstream ofs(dest, std::ios::binary);
+        ofs.write(reinterpret_cast<const char*>(nro_bytes.data()),
+                  static_cast<std::streamsize>(nro_bytes.size()));
+        out_response.status_code = 200;
+        return true;
+    }
+};
+
+void test_async_worker_end_to_end() {
+    const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "kaiupdater_test_async";
+    std::filesystem::remove_all(tmp);
+    const std::filesystem::path sdmc = tmp / "sdmc";
+    std::filesystem::create_directories(sdmc / "config/kaiupdater");
+    std::filesystem::create_directories(sdmc / "switch/WorkerApp");
+
+    const auto old_nro = build_nro("0.1.0");
+    const auto new_nro = build_nro("0.2.0");
+    {
+        std::ofstream ofs(sdmc / "switch/WorkerApp/WorkerApp.nro", std::ios::binary);
+        ofs.write(reinterpret_cast<const char*>(old_nro.data()), static_cast<std::streamsize>(old_nro.size()));
+    }
+    {
+        std::ofstream ofs(sdmc / "config/kaiupdater/repos.json");
+        ofs << R"({"apps":[{"name":"WorkerApp","repo":"owner/worker","asset":"WorkerApp.nro","target":"sdmc:/switch/WorkerApp/WorkerApp.nro"}]})";
+    }
+
+    AsyncMockHttp http;
+    http.nro_bytes = new_nro;
+    http.release_json = std::string(R"({"id":77,"tag_name":"v0.2.0","body":"Notes","assets":[{"id":9,"name":"WorkerApp.nro","browser_download_url":"https://ex/W.nro","size":)") +
+                        std::to_string(new_nro.size()) + R"(,"digest":"sha256:)" +
+                        kaiupdater::sha256_hex(new_nro) + R"("}]})";
+
+    kaiupdater::AsyncWorker worker(http, sdmc);
+    kaiupdater::UpdaterController ctrl(worker);
+
+    bool exit_req = false;
+    for (int i = 0; i < 100 && ctrl.view().busy; ++i) {
+        (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    assert(!ctrl.view().busy);
+    assert(ctrl.view().rows.size() == 1);
+    assert(ctrl.view().rows[0].local_version == "0.1.0");
+
+    // Check releases via X
+    kaiupdater::InputSnapshot px;
+    px.x_held = true;
+    (void)ctrl.step(px, exit_req);
+    for (int i = 0; i < 100 && ctrl.view().busy; ++i) {
+        (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    assert(!ctrl.view().busy);
+    assert(ctrl.view().rows[0].status == kaiupdater::UpdateStatus::UpdateAvailable);
+
+    // Trigger update via A -> Confirm A
+    kaiupdater::InputSnapshot pa;
+    pa.a_held = true;
+    (void)ctrl.step(pa, exit_req);
+    assert(ctrl.view().modal == kaiupdater::ModalKind::ConfirmAction);
+    (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
+    (void)ctrl.step(pa, exit_req);
+    for (int i = 0; i < 100 && ctrl.view().busy; ++i) {
+        (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    assert(!ctrl.view().busy);
+    assert(ctrl.view().rows[0].status == kaiupdater::UpdateStatus::UpToDate);
+    assert(ctrl.view().rows[0].local_version == "v0.2.0");
+
+    std::filesystem::remove_all(tmp);
+}
+
+} // namespace
+
+int main() {
+    test_controller_flow();
+    test_async_worker_end_to_end();
+    return 0;
+}

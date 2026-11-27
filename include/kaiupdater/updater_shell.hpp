@@ -1,0 +1,112 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "kaiupdater/platform_services.hpp"
+
+namespace kaiupdater {
+
+enum class ShellExitReason {
+    UserPlus,
+    AppletExit,
+    InitFailed,
+};
+
+struct ShellOutcome {
+    ShellExitReason reason = ShellExitReason::AppletExit;
+    std::string failed_stage;
+    std::uint32_t error_code = 0;
+
+    bool succeeded() const { return reason != ShellExitReason::InitFailed; }
+};
+
+/// Pure host-testable controller driving UpdaterView from InputSnapshot and WorkerEvents.
+class UpdaterController {
+public:
+    explicit UpdaterController(WorkerBackend& worker,
+                               std::uint32_t viewport_w = 1920,
+                               std::uint32_t viewport_h = 1080,
+                               bool dark_theme = true,
+                               bool network_connected = true);
+
+    void set_viewport(std::uint32_t w, std::uint32_t h);
+    void set_network_connected(bool connected);
+    void set_theme(bool dark);
+
+    bool step(const InputSnapshot& input, bool& out_exit_requested);
+    const UpdaterView& view() const { return view_; }
+
+private:
+    enum class PendingAction {
+        None,
+        SingleInstall,
+        BatchInstall,
+    };
+
+    struct NavRepeater {
+        bool held = false;
+        int frames = 0;
+        bool step(bool now_held, bool suppress) {
+            if (suppress || !now_held) {
+                held = false;
+                frames = 0;
+                return false;
+            }
+            if (!held) {
+                held = true;
+                frames = 0;
+                return true;
+            }
+            ++frames;
+            return frames >= 18 && ((frames - 18) % 4 == 0);
+        }
+    };
+
+    bool handle_worker_events();
+    void apply_app_update(std::size_t idx, const ManagedAppStatus& st);
+    void open_primary_action();
+    void open_batch_confirm();
+    void open_notes_modal();
+    void confirm_pending_action();
+    void ensure_selection_visible();
+
+    WorkerBackend& worker_;
+    UpdaterView view_;
+    std::vector<ManagedAppStatus> raw_apps_;
+
+    bool suppress_until_release_ = false;
+    bool prev_a_ = false;
+    bool prev_b_ = false;
+    bool prev_x_ = false;
+    bool prev_y_ = false;
+    bool prev_l_ = false;
+    bool prev_r_ = false;
+    bool prev_left_ = false;
+    bool prev_right_ = false;
+    bool prev_plus_ = false;
+    bool prev_touch_ = false;
+    std::int32_t touch_start_x_ = 0;
+    std::int32_t touch_start_y_ = 0;
+    bool touch_dragged_ = false;
+
+    NavRepeater up_rep_;
+    NavRepeater down_rep_;
+
+    PendingAction pending_action_ = PendingAction::None;
+    std::vector<std::size_t> pending_indices_;
+};
+
+class AppShell {
+public:
+    AppShell(PlatformServices& platform, WorkerBackend& worker);
+    ShellOutcome run();
+
+private:
+    PlatformServices& platform_;
+    WorkerBackend& worker_;
+};
+
+} // namespace kaiupdater

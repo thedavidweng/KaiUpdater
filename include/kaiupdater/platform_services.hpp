@@ -1,0 +1,175 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "kaiupdater/update_planner.hpp"
+
+namespace kaiupdater {
+
+struct TouchSample {
+    bool active = false;
+    std::int32_t x = 0;
+    std::int32_t y = 0;
+};
+
+struct InputSnapshot {
+    bool applet_running = true;
+    bool up_held = false;
+    bool down_held = false;
+    bool left_held = false;
+    bool right_held = false;
+    bool a_held = false;
+    bool b_held = false;
+    bool x_held = false;
+    bool y_held = false;
+    bool l_held = false;
+    bool r_held = false;
+    bool plus_held = false;
+    bool resolution_changed = false;
+    bool network_resumed = false;
+    bool boundary_reset = false;
+    TouchSample touch{};
+};
+
+struct ServiceResult {
+    bool ok = true;
+    std::uint32_t code = 0;
+
+    static constexpr ServiceResult success() { return {true, 0}; }
+    static constexpr ServiceResult failure(std::uint32_t err) { return {false, err}; }
+};
+
+struct DecodedIcon {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::vector<std::uint8_t> rgba;
+};
+
+using IconDecoderFn = std::function<std::shared_ptr<const DecodedIcon>(const std::vector<std::uint8_t>& jpeg_bytes)>;
+
+struct UiAppRow {
+    std::string id;
+    std::string name;
+    std::string repo;
+    std::string target_rel;
+    std::string local_version;
+    std::string remote_version;
+    UpdateStatus status = UpdateStatus::NotChecked;
+    std::string status_detail;
+    std::string release_notes;
+    bool protected_target = false;
+    bool from_cache = false;
+    std::shared_ptr<const DecodedIcon> icon;
+};
+
+enum class ModalKind {
+    None,
+    ConfirmAction,
+    ReleaseNotes,
+    Progress,
+    Error,
+};
+
+struct UpdaterView {
+    std::uint32_t viewport_w = 1920;
+    std::uint32_t viewport_h = 1080;
+    bool dark_theme = true;
+    bool network_connected = false;
+    std::string app_version = "0.1.0";
+    std::string banner;
+    std::string rate_limit_label;
+    std::vector<UiAppRow> rows;
+    std::size_t selected = 0;
+    std::size_t scroll_offset = 0;
+    std::size_t visible_rows = 8;
+
+    ModalKind modal = ModalKind::None;
+    std::string modal_title;
+    std::string modal_body;
+    std::string modal_confirm_label = "Update";
+    bool modal_focus_confirm = true;
+
+    std::uint64_t progress_bytes = 0;
+    std::uint64_t progress_total = 0;
+    std::size_t progress_step = 0;
+    std::size_t progress_steps = 0;
+    int notes_scroll = 0;
+    bool busy = false;
+
+    bool init_error = false;
+    std::string init_error_stage;
+    std::uint32_t init_error_code = 0;
+};
+
+struct WorkerEvent {
+    enum class Kind {
+        InventoryLoaded,
+        CheckProgress,
+        CheckFinished,
+        InstallProgress,
+        InstallItemDone,
+        BatchFinished,
+    };
+    Kind kind = Kind::InventoryLoaded;
+    std::size_t index = 0;
+    std::size_t total_count = 0;
+    std::uint64_t bytes = 0;
+    std::uint64_t total_bytes = 0;
+    bool ok = false;
+    bool cancelled = false;
+    std::string text;
+    std::string rate_limit_label;
+    std::vector<ManagedAppStatus> apps;
+    std::vector<std::shared_ptr<const DecodedIcon>> icons;
+    ManagedAppStatus single_app;
+    std::size_t succeeded = 0;
+    std::size_t failed = 0;
+};
+
+class WorkerBackend {
+public:
+    virtual ~WorkerBackend() = default;
+
+    virtual void start_load_inventory() = 0;
+    virtual void start_check_all(bool force_refresh) = 0;
+    virtual void start_install_indices(std::vector<std::size_t> indices) = 0;
+    virtual void request_cancel() = 0;
+    virtual void poll_events(std::vector<WorkerEvent>& out_events) = 0;
+};
+
+class PlatformServices {
+public:
+    virtual ~PlatformServices() = default;
+
+    virtual ServiceResult init_exit_lock() = 0;
+    virtual void exit_exit_lock() = 0;
+
+    virtual ServiceResult init_display() = 0;
+    virtual ServiceResult resize_display() = 0;
+    virtual void exit_display() = 0;
+
+    virtual ServiceResult init_input() = 0;
+    virtual void exit_input() = 0;
+
+    virtual ServiceResult init_network() = 0;
+    virtual void reset_network() = 0;
+    virtual void exit_network() = 0;
+
+    virtual ServiceResult init_shared_font() = 0;
+    virtual void exit_shared_font() = 0;
+
+    virtual bool read_dark_theme() = 0;
+    virtual bool is_network_connected() = 0;
+
+    virtual std::uint32_t viewport_width() const = 0;
+    virtual std::uint32_t viewport_height() const = 0;
+
+    virtual InputSnapshot poll_frame() = 0;
+    virtual void render(const UpdaterView& view) = 0;
+};
+
+} // namespace kaiupdater
