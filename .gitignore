@@ -1,5 +1,7 @@
 .DS_Store
 build/
+build-host/
+dist/
 *.o
 *.d
 *.elf
@@ -7,3 +9,5 @@ build/
 *.nacp
 *.lst
 *.map
+*.part
+*.bak

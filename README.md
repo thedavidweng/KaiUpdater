@@ -1,46 +1,69 @@
 # KaiUpdater
 
-A lightweight Nintendo Switch 2 homebrew updater for **kaiHEN** (`libounce`).  
-Add custom GitHub repositories in a single JSON file, check the latest releases directly on your console, and update `.nro` homebrew apps in place without removing your microSD card.
+A lightweight, decentralized, GitHub-powered homebrew update manager for Nintendo Switch 2 running **kaiHEN** (`libounce`).
 
-> [!NOTE]
-> This repository is currently a design & specification placeholder (`init`). Implementation has not started yet.
-
----
-
-## Features
-
-- **Custom GitHub Repo List**: Configure any number of GitHub repositories (`owner/repo`) via `sdmc:/config/kaiupdater/repos.json`.
-- **Automatic Local Version Detection**: Reads the embedded `NACP` `display_version` directly from each installed `.nro` on your SD card (no separate version manifest required), with fallback to a local state cache for apps whose release tags differ from NACP strings.
-- **One-Click Check & Update**:
-  - Queries `https://api.github.com/repos/<owner>/<repo>/releases/latest` for the newest tag, release notes, and matching asset.
-  - Supports both **standalone `.nro` assets** (written directly to the target path) and **`.zip` release archives** (extracted to the configured root/target directory while preserving existing saves and configs).
-- **Batch or Single App Update**: Check all configured apps at once, inspect what has a newer release, and update individually or all at once.
-- **Safe Replacement & Save Preservation**:
-  - Downloads to a temporary file first and verifies size / optional SHA-256 checksum before replacing the target `.nro`.
-  - Never deletes existing save folders, `loader.cfg`, or user configuration files inside app directories.
-- **Optional Self-Update**: Can check its own GitHub repository and stage an update safely without corrupting the running binary.
+> [!IMPORTANT]
+> **Current Implementation Status:** Specification, architecture, ADRs, build toolchain, and portable core are under active development toward `v0.1.0`. No hardware execution claims are made until verified on a physical Nintendo Switch 2 console ([`docs/device-acceptance.md`](docs/device-acceptance.md)).
 
 ---
 
-## Requirements
+## Product Direction
 
-- Nintendo Switch 2 running **kaiHEN** (with `nx-hbloader` / `nx-hbmenu`).
-- Wi-Fi / Ethernet connection on the console.
-- SD card with `sdmc:/config/kaiupdater/repos.json` configured.
+KaiUpdater is a decentralized homebrew update manager — **not** an alternative homebrew launcher, centralized app store, firmware updater, or background daemon.
 
----
-
-## Planned Installation
-
-1. Download `KaiUpdater.nro` from Releases.
-2. Copy it to `sdmc:/switch/KaiUpdater/KaiUpdater.nro`.
-3. Create `sdmc:/config/kaiupdater/repos.json`.
-4. Launch **KaiUpdater** from Homebrew Menu.
+- Works directly with upstream **GitHub Releases** (`api.github.com`) without requiring developers to adopt a proprietary package format or register with a centralized index.
+- Keeps user configuration in a single transparent JSON file (`sdmc:/config/kaiupdater/repos.json`).
+- Separates a deterministic, host-testable C++20 core from Switch 2 platform services and the controller-native UI.
 
 ---
 
-## Configuration (`sdmc:/config/kaiupdater/repos.json`)
+## Architecture
+
+```
++-------------------------------------------------------------------+
+|  Switch 2 UI & Platform Layer (src/platform/, src/ui/)            |
+|  - libounce linear Framebuffer + switch-freetype + pl:u fonts     |
+|  - switch-libjpeg-turbo (embedded NRO icon decode)                |
+|  - pad + touch + applet hooks (dock/undock, focus, exit lock)     |
+|  - Worker thread (non-blocking HTTP/FS) + switch-curl (Horizon    |
+|    ssl TLS verification) + socket + nifm                          |
++---------------------------------+---------------------------------+
+                                  | Narrow abstract interfaces
+                                  v (include/kaiupdater/platform_*.hpp)
++-------------------------------------------------------------------+
+|  Portable C++20 Core (src/core/, include/kaiupdater/)             |
+|  - NroParser: NRO0 / MOD0 / OUN0 / ASET / NACP display_version    |
+|  - VersionResolver: SemVer + prefix/suffix norm + downgrade guard |
+|  - RepoConfig & AppState: yyjson repos.json / config.json / state |
+|  - GitHubClient: Releases API, ETag/Last-Modified cache, rate-    |
+|    limit budget, bounded streaming downloads, SHA256SUMS/digest   |
+|  - TransactionManager: Staging, validation, backup, journal,      |
+|    commit, rollback, startup recovery, Protected Path guard       |
++-------------------------------------------------------------------+
+```
+
+Key architectural decisions are recorded in [`docs/adr/`](docs/adr/):
+- [`ADR 0001`](docs/adr/0001-renderer-and-ui-stack.md) — `libounce` Linear `Framebuffer` + `switch-freetype` + `libjpeg-turbo`
+- [`ADR 0002`](docs/adr/0002-dependencies-networking-json-crypto.md) — C++20, `switch-curl` (Horizon `ssl`), `yyjson`, Portable SHA-256, and Deferred `libarchive`
+- [`ADR 0003`](docs/adr/0003-version-inventory-and-state-model.md) — NACP + State Version Resolution & Ambiguity/Downgrade Policy
+- [`ADR 0004`](docs/adr/0004-safe-transaction-and-self-update-policy.md) — Staging, Transaction Journal, Protected Paths, and Self-Update Boundary
+
+---
+
+## Configuration & On-Disk Layout
+
+All KaiUpdater files on the console live under `sdmc:/config/kaiupdater/`:
+
+| File | Purpose |
+|---|---|
+| `sdmc:/config/kaiupdater/repos.json` | Single source of truth for configured repositories |
+| `sdmc:/config/kaiupdater/config.json` | Optional settings (e.g., `github_token` to raise API quota from 60 to 5,000 req/hr) |
+| `sdmc:/config/kaiupdater/state.json` | `Installation Record` store (`release_id`, `release_tag`, `asset_id`, `installed_paths`, `installed_sha256`) |
+| `sdmc:/config/kaiupdater/cache.json` | Conditional request cache (`ETag`, `Last-Modified`, cached release summary, rate-limit reset) |
+| `sdmc:/config/kaiupdater/journal.json` | Active `Transaction Journal` for crash/interruption rollback on next startup |
+| `sdmc:/config/kaiupdater/tmp/` | Isolated `Staging Area` and transient backups (`*.bak`) |
+
+### `repos.json` Schema (`v0.1.0`)
 
 ```json
 {
@@ -57,62 +80,82 @@ Add custom GitHub repositories in a single JSON file, check the latest releases 
       "repo": "thedavidweng/warthog-switch2",
       "asset": "*.nro",
       "target": "sdmc:/switch/warthog/warthog.nro"
-    },
-    {
-      "name": "NX2 BreRun",
-      "repo": "byizmysh/nx2-brerun",
-      "asset": "*.nro",
-      "target": "sdmc:/switch/nx2-brerun/nx2-brerun.nro"
-    },
-    {
-      "name": "nx2-flow",
-      "repo": "Olmectron/nx2-flow",
-      "asset": "nx2-flow-*.zip",
-      "type": "zip",
-      "extract_to": "sdmc:/",
-      "version_nro": "sdmc:/switch/nx2-flow/nx2-flow.nro"
     }
   ]
 }
 ```
 
-### Field Reference
-
 | Field | Required | Description |
-| --- | --- | --- |
+|---|---|---|
 | `name` | Yes | Display name shown in the UI. |
 | `repo` | Yes | GitHub repository in `owner/repo` format. |
-| `asset` | Yes | Asset filename or glob pattern to match in the latest GitHub release (e.g. `*.nro`, `nx2-flow-*.zip`). |
-| `type` | No | `nro` (default) or `zip`. |
-| `target` | When `type=nro` | Destination path on SD card for the downloaded `.nro`. |
-| `extract_to` | When `type=zip` | Target directory to extract the zip archive into (e.g. `sdmc:/` for zips containing `switch/<app>/...`, or `sdmc:/switch/<app>/` for flat zips). |
-| `version_nro` | When `type=zip` | Path to the `.nro` used to read the local `NACP` version string. |
-| `prerelease` | No | `true` to include pre-releases (uses `/releases` instead of `/releases/latest`). Default: `false`. |
-| `sha256_asset` | No | Optional checksum asset name (e.g. `SHA256SUMS`) to verify the download before installing. |
+| `asset` | Yes | Exact asset filename or glob (`*`, `?`) matched case-sensitively against release assets. |
+| `type` | No | `nro` (default in `v0.1.0`) or `zip` (enabled in `v0.2.0`). |
+| `target` | When `type=nro` | Destination `.nro` path (`sdmc:/switch/...`). |
+| `extract_to` | When `type=zip` (`v0.2.0`) | Authorized root directory for validated ZIP extraction. |
+| `version_nro` | When `type=zip` (`v0.2.0`) | `.nro` path used for local `NACP` version inspection. |
+| `prerelease` | No | `true` to consider non-draft prereleases via `/releases`; default `false` (`/releases/latest`). |
+| `sha256_asset` | No | Optional checksum manifest asset name (e.g., `SHA256SUMS`) used alongside GitHub asset `digest`. |
 
 ---
 
-## Planned Controls
+## Update Correctness & Safety Guarantees
 
-- **D-Pad / Left Stick**: Navigate app list
-- **A**: Update selected app (or view release notes)
-- **X**: Check all repositories for updates
-- **Y**: Update all outdated apps
-- **L / R**: Toggle release notes / details view
-- **+**: Exit to Homebrew Menu
+1. **Local Version Detection & Record Invalidation**:
+   - Inspects `NRO0` -> `ASET` -> `NACP` `display_version` (`0x3060`) and `MOD0`/`OUN0` platform metadata (`Switch2` vs `Switch1`/unknown).
+   - Cross-checks on-disk file SHA-256 against `state.json`; if modified externally, the stale `Installation Record` is invalidated and `NACP` version takes precedence.
+2. **Explicit Version & Asset Semantics**:
+   - Compares normalized SemVer (`v` prefix and known platform suffixes stripped only for ordering).
+   - Never silently picks among multiple matching assets (`AmbiguousAsset`), never silently downgrades when local > remote (`LocalNewer`), and marks unparseable tags (`UnknownVersion`) for explicit user confirmation rather than guessing.
+3. **Verified Network & Checksums**:
+   - Enforces HTTPS TLS verification (`CURLOPT_SSL_VERIFYPEER=1`, `CURLOPT_SSL_VERIFYHOST=2`), bounded request sizes, streaming file downloads, user cancellation, `ETag`/`If-None-Match` conditional requests, and `X-RateLimit-*` handling.
+   - Verifies SHA-256 against GitHub API `asset.digest` (`sha256:...`) when present and/or configured `sha256_asset` checksum manifests (`SHA256SUMS`).
+4. **Recoverable File Transactions**:
+   - Downloads to `tmp/` -> verifies size, SHA-256, and valid `NRO0`/`ASET` structure -> backs up existing target -> writes `journal.json` -> swaps staged file into `target` -> deletes backup & clears journal.
+   - Startup recovery inspects `journal.json` and restores or cleans up incomplete transactions.
+5. **Non-Modification Boundaries**:
+   - Refuses writes to `sdmc:/kaihen/`, shared libraries, system partitions, `sdmc:/hbmenu.nro`, or the running `KaiUpdater.nro` binary (self-update remains disabled until `v1.0.0` hardware validation).
 
 ---
 
-## How Version Comparison Works
+## Controls (`hbmenu`-aligned)
 
-1. Reads the `NRO0` header at offset `0x18` to locate the trailing `ASET` section, then reads `NACP` `display_version` (offset `0x3060`).
-2. Normalizes leading `v` prefixes and platform suffixes (e.g., `v0.2.6` vs `0.2.6`, `v1.6.2-ns2` vs `1.6.2`).
-3. Compares the normalized local version against the GitHub release `tag_name`, and persists the last installed tag in `sdmc:/config/kaiupdater/state.json` for repos whose NACP version doesn't match the release tag.
+| Input | Action |
+|---|---|
+| **D-Pad / Left Stick** | Navigate application list / scroll release notes |
+| **A** | Update selected app (with confirmation if `LocalNewer`/`UnknownVersion`) |
+| **X** | Check all repositories for updates |
+| **Y** | Batch-update all eligible outdated apps |
+| **L / R** | Toggle release notes / details pane |
+| **B** | Cancel active operation / close modal / back |
+| **Plus (`+`)** | Exit cleanly to `hbmenu` |
+| **Touch** *(Handheld)* | Tap row/button, drag to scroll |
 
 ---
 
-## Limitations & Notes
+## Milestones
 
-- **GitHub API Rate Limit**: Unauthenticated requests to `api.github.com` are limited to 60 requests/hour per IP. An optional `github_token` field in `sdmc:/config/kaiupdater/config.json` can raise this limit.
-- **kaiHEN Core Files**: Updating ordinary `.nro` homebrew is supported. Updating core runtime binaries (`kaihen/bin/ro/main`, `hen/main`, `game/main`, `kaihen/lib/*.so`) is intentionally out of scope—update kaiHEN from a PC and reboot the console when upgrading kaiHEN itself.
-- **Dynamic NRO Dependencies**: Built with `libounce` + `libcurl` + `libarchive`; if built dynamically, ensure `sdmc:/kaihen/lib/` has the matching shared libraries.
+- **`v0.1.0`**: Pinned `[ounce]` toolchain, portable core, `NRO0`/`OUN0`/`NACP` parser, `repos.json`/`config.json`/`state.json`, GitHub Releases client with ETag & rate-limit awareness, verified downloads, recoverable single-NRO & batch updates, controller-native UI, and reproducible release packaging.
+- **`v0.2.0`**: Secure `libarchive` ZIP package installation (explicit path allowlist, traversal/symlink rejection), file ownership manifests, user-data preservation, on-device repository management (`swkbd`), and installed-application binding.
+- **`v1.0.0`**: Hardware-verified self-update, release channels, version pinning, recovery hardening, complete documentation, and physical Switch 2 acceptance sign-off.
+
+---
+
+## Building & Testing
+
+```sh
+# Deterministic host unit tests (macOS or Linux, C++20, no Docker required)
+make host-test
+
+# Reproducible Switch 2 Release NRO + artifact audit in pinned Docker container
+make docker-build
+
+# Package release assets (KaiUpdater.nro, KaiUpdater-vX.Y.Z-sd.zip, BUILDINFO.json, SHA256SUMS)
+make release
+```
+
+See [`AGENTS.md`](AGENTS.md), [`UPSTREAM.json`](UPSTREAM.json), [`GLOSSARY.md`](GLOSSARY.md), and [`docs/device-acceptance.md`](docs/device-acceptance.md) for engineering rules, pinned dependencies, and hardware verification gates.
+
+## License
+
+Licensed under the MIT License ([`LICENSE`](LICENSE)). Third-party dependency notices and license texts are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and [`LICENSES/`](LICENSES/).

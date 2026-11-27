@@ -1,0 +1,257 @@
+{
+  "schema_version": 1,
+  "product": "KaiUpdater",
+  "version": "0.1.0",
+  "verified_at": "2026-11-27T21:40:00Z",
+  "container": {
+    "image": "docker.io/devkitpro/devkita64:20260219",
+    "digest": "sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282",
+    "platform_manifests": {
+      "linux/amd64": "sha256:82575ea78651b530b2e232bb3799cfd1fe331514e053d5f724bb4b28191fb79d",
+      "linux/arm64": "sha256:645416b7ca52cbeccec64423d8a536e7f856521eceb964d4e7feeff54c5001f4"
+    }
+  },
+  "ounce_repository": {
+    "url": "https://pkg.ouncebrew.org",
+    "gpg_key_url": "https://pkg.ouncebrew.org/ounce.gpg",
+    "gpg_key_sha256": "ada63e4b1d465b0e5768fcdab9042e760ef5c9d25e82c96df592ed2c37a753a3",
+    "gpg_fingerprint": "DFEAE7FA965D1E6C0D41D4D75DB9FDBFA4A4DE29",
+    "gpg_uid": "ounce pacman repository"
+  },
+  "sdk_packages": {
+    "libounce": {
+      "repo": "ounce",
+      "version": "20261127-1",
+      "filename": "libounce-20261127-1-any.pkg.tar.zst",
+      "url": "https://pkg.ouncebrew.org/libounce-20261127-1-any.pkg.tar.zst",
+      "sha256": "5801b39badad7aa0444af3249dc43f84679c4ac61e9da9dcc9abffaad5b35d81",
+      "sig_sha256": "473218b39dbedeff7cf0c57db3ab8fd071334f30bd9a941689b33e174f6764bf",
+      "license": ["ISC", "MIT"],
+      "installed": true,
+      "linked": true
+    },
+    "libkaihen": {
+      "repo": "ounce",
+      "version": "20261127.1-1",
+      "filename": "libkaihen-20261127.1-1-any.pkg.tar.zst",
+      "url": "https://pkg.ouncebrew.org/libkaihen-20261127.1-1-any.pkg.tar.zst",
+      "sha256": "8ebaed6cd88b207642907a61c31cb79268cd61a0742340f41eb3f24054c68e89",
+      "sig_sha256": "f2c747ac2593990278b27be43bfd31693b19b25cbbc2dcafa52df595dfc0cd3e",
+      "license": ["ISC"],
+      "installed": true,
+      "linked": false,
+      "notes": "Installed in toolchain for SDK parity; KaiUpdater uses standard libounce services (socket, nifm, ssl via libcurl, pl, set/setsys, pad, applet)."
+    },
+    "ouncevk": {
+      "repo": "ounce",
+      "version": "20261123.1-1",
+      "license": ["MIT"],
+      "installed": false,
+      "linked": false,
+      "notes": "Evaluated in docs/adr/0001-renderer-and-ui-stack.md; not installed or linked."
+    }
+  },
+  "portlib_packages": {
+    "switch-curl": {
+      "repo": "dkp-libs",
+      "version": "7.69.1-5",
+      "license": ["curl"],
+      "notes": "Uses devkitPro Curl_ssl_libnx backend routing TLS through Horizon ssl service."
+    },
+    "switch-freetype": {
+      "repo": "dkp-libs",
+      "version": "2.13.3-1",
+      "license": ["FTL", "GPL-2.0-or-later"],
+      "elected_license": "FTL"
+    },
+    "switch-harfbuzz": {
+      "repo": "dkp-libs",
+      "version": "10.0.1-1",
+      "license_header": "Old-MIT",
+      "pacman_license_tag": "LGPL"
+    },
+    "switch-libpng": {
+      "repo": "dkp-libs",
+      "version": "1.6.48-1",
+      "license": ["libpng"]
+    },
+    "switch-zlib": {
+      "repo": "dkp-libs",
+      "version": "1.3.1-1",
+      "license": ["zlib"]
+    },
+    "switch-bzip2": {
+      "repo": "dkp-libs",
+      "version": "1.0.8-1",
+      "license": ["bzip2-1.0.6"]
+    },
+    "switch-libjpeg-turbo": {
+      "repo": "dkp-libs",
+      "version": "2.1.2-2",
+      "license": ["IJG", "BSD-3-Clause", "zlib"]
+    },
+    "switch-libarchive": {
+      "repo": "dkp-libs",
+      "version": "3.7.2-7",
+      "license": ["BSD-2-Clause"],
+      "linked": false,
+      "notes": "Pre-installed in base container; deferred until v0.2.0 secure ZIP package support."
+    }
+  },
+  "vendored_libraries": {
+    "yyjson": {
+      "repo": "ibireme/yyjson",
+      "version": "0.12.0",
+      "license": "MIT",
+      "files": {
+        "third_party/yyjson/yyjson.h": "175867c5493a5df648cec566717fa1c29aa2f6096f5f0cf1efad0b65e1f6d7b3",
+        "third_party/yyjson/yyjson.c": "ac2e9bbb2e2d9149d90878d40506a1d624fa0b33c979a11b61075c54782c6d6a",
+        "LICENSES/yyjson-MIT.txt": "45e384d3d52c73cba3a64d6e6c25d47cd738cd8a55c30629e3201046eda62947"
+      }
+    }
+  },
+  "bundled_fallback_fonts": {
+    "NotoSans-Regular.ttf": {
+      "repo": "notofonts/notofonts.github.io",
+      "commit": "d14cc173a70dc57962ed2d4ad278fc9df83bf9f3",
+      "sha256": "97eaf07030b89da4eceace86b12f4d7debb3cb212082c3938803eac7111221c9",
+      "license": "OFL-1.1",
+      "role": "Fallback font for Latin and Cyrillic when pl shared fonts are unavailable"
+    },
+    "NotoSansThai-Regular.ttf": {
+      "repo": "notofonts/notofonts.github.io",
+      "commit": "d14cc173a70dc57962ed2d4ad278fc9df83bf9f3",
+      "sha256": "7f890179ceabb5f34a17702271c83c015c807fc78deaf52de859f6ec8847c1cf",
+      "license": "OFL-1.1",
+      "role": "Fallback font for Thai script if pl shared fonts omit Thai glyphs"
+    },
+    "OFL-1.1.txt": {
+      "repo": "notofonts/thai",
+      "commit": "9ef4bbfd97e2187b5e526d123c04a0a35b91333d",
+      "sha256": "dad6e6abc2bf3fc37cc698af7607c3f4d4235039695713b222e5a034fb5b9b1c",
+      "license": "OFL-1.1"
+    }
+  },
+  "upstream_references": [
+    {
+      "name": "ouncebrew/ounce-devkit",
+      "url": "https://github.com/ouncebrew/ounce-devkit",
+      "branch": "main",
+      "commit": "707bcc9f2ce4042bd34eff03b6d3f7eb2670aa2b",
+      "commit_date": "2026-11-27T02:47:46Z",
+      "license": "MIT",
+      "code_copied": false,
+      "role": "Official [ounce] pacman toolchain setup convention"
+    },
+    {
+      "name": "ouncebrew/libounce",
+      "url": "https://github.com/ouncebrew/libounce",
+      "branch": "main",
+      "commit": "00c83479fa023404d71736eaa9afe95fbfc303e8",
+      "commit_date": "2026-11-27T02:55:24Z",
+      "license": "ISC (toolchain/mimalloc: MIT)",
+      "code_copied": false,
+      "role": "Official Switch 2 SDK (NroOunceInfo OUN0, nacp, socket, nifm, ssl, framebuffer, pl, pad, applet)"
+    },
+    {
+      "name": "ouncebrew/kaihen",
+      "url": "https://github.com/ouncebrew/kaihen",
+      "branch": "main",
+      "commit": "8f76252273dd6b60d53c77d9b2a9e602ed2415e9",
+      "commit_date": "2026-11-27T04:27:58Z",
+      "license": "GPL-2.0-only (libkaihen: ISC)",
+      "code_copied": false,
+      "role": "Target runtime and protected kaiHEN SD layout reference"
+    },
+    {
+      "name": "ouncebrew/ounce-hbmenu",
+      "url": "https://github.com/ouncebrew/ounce-hbmenu",
+      "branch": "main",
+      "commit": "cb0696389bb10c668c37eabdfd455dde1d63ddaf",
+      "commit_date": "2026-11-27T02:47:30Z",
+      "license": "ISC (nanosvg: zlib)",
+      "code_copied": false,
+      "role": "Controller UX conventions, NRO/NACP/icon loading, and OUN0 platform warning reference"
+    },
+    {
+      "name": "ouncebrew/ounce-hbloader",
+      "url": "https://github.com/ouncebrew/ounce-hbloader",
+      "branch": "main",
+      "commit": "36b31e89e72be2b22931dd9d0edf7473d6c30069",
+      "commit_date": "2026-11-24T19:23:47Z",
+      "license": "ISC",
+      "code_copied": false,
+      "role": "NRO launch/exit and envSetNextLoad contract reference"
+    },
+    {
+      "name": "ouncebrew/pacman",
+      "url": "https://github.com/ouncebrew/pacman",
+      "branch": "main",
+      "commit": "1e5f008c48bc56e154aadc25f4c5af92b1487ddf",
+      "commit_date": "2026-11-27T04:30:27Z",
+      "license": "MIT",
+      "code_copied": false,
+      "role": "Authoritative [ounce] package version pin source"
+    },
+    {
+      "name": "thedavidweng/kailocale",
+      "url": "https://github.com/thedavidweng/kailocale",
+      "branch": "main",
+      "commit": "ca08eea46fb46d5f7194af033f87f439597243cb",
+      "commit_date": "2026-11-25T10:42:45Z",
+      "license": "MIT",
+      "code_copied": false,
+      "role": "Engineering baseline for Docker, Makefile, artifact audit, release packaging, ADRs, and device gates"
+    },
+    {
+      "name": "thedavidweng/wiliwili-ns2",
+      "url": "https://github.com/thedavidweng/wiliwili-ns2",
+      "branch": "main",
+      "commit": "0a3b1299c9a8c6abd227d17c031c542bf2a79a0d",
+      "commit_date": "2026-11-27T01:25:12Z",
+      "license": "GPL-3.0",
+      "code_copied": false,
+      "role": "Reference for Switch 2 socket/nifm sleep-wake handling, DNS cache reset, and boot diagnostics"
+    },
+    {
+      "name": "NaGaa95/sphaira",
+      "url": "https://github.com/NaGaa95/sphaira",
+      "branch": "master",
+      "commit": "85249671daea22b01a769efaae88c10decd023b3",
+      "commit_date": "2026-11-26T13:21:15Z",
+      "license": "GPL-3.0",
+      "code_copied": false,
+      "role": "Reference for Switch 2 MOD0/OUN0 parsing, yyjson ETag caching, and GitHub release UX (TLS verify gap intentionally avoided)"
+    },
+    {
+      "name": "fortheusers/libget",
+      "url": "https://github.com/fortheusers/libget",
+      "branch": "main",
+      "commit": "3afaee173d27cd1d11764d93e282aa59a7b36ca6",
+      "commit_date": "2026-07-06T20:44:11Z",
+      "license": "GPL-3.0",
+      "code_copied": false,
+      "role": "Reference for file-ownership manifest semantics and package state pitfalls"
+    },
+    {
+      "name": "fortheusers/hb-appstore",
+      "url": "https://github.com/fortheusers/hb-appstore",
+      "branch": "main",
+      "commit": "61d7ccb679b2d2ad97a604e10f70f553a757fb36",
+      "commit_date": "2026-10-18T01:43:19Z",
+      "license": "GPL-3.0",
+      "code_copied": false,
+      "role": "Reference for appstore UX and non-blocking download queue teardown ordering"
+    },
+    {
+      "name": "HamletDuFromage/aio-switch-updater",
+      "url": "https://github.com/HamletDuFromage/aio-switch-updater",
+      "branch": "master",
+      "commit": "3d38eaa8c60dbcd123838ef7d1e63a996a05a9a6",
+      "commit_date": "2025-11-17T21:56:00Z",
+      "license": "GPL-3.0",
+      "code_copied": false,
+      "role": "Reference for Switch archive extraction, storage checks, and config/INI preservation pitfalls"
+    }
+  ]
+}
