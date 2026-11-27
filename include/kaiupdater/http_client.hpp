@@ -1,0 +1,53 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace kaiupdater {
+
+struct HttpHeader {
+    std::string name;
+    std::string value;
+};
+
+struct HttpRequest {
+    std::string url;
+    std::vector<HttpHeader> headers;
+    std::string bearer_token;
+    std::uint32_t timeout_sec = 20;
+    std::size_t max_bytes = 2u * 1024u * 1024u;
+};
+
+struct HttpResponse {
+    long status_code = 0;
+    std::vector<HttpHeader> headers;
+    std::string body;
+    bool cancelled = false;
+    std::string error;
+
+    std::string header_value(std::string_view key) const;
+};
+
+/// Returns false to cancel an in-flight download.
+using DownloadProgressFn = std::function<bool(std::uint64_t downloaded, std::uint64_t total)>;
+
+class HttpClient {
+public:
+    virtual ~HttpClient() = default;
+
+    virtual HttpResponse get(const HttpRequest& req,
+                             const std::atomic<bool>* cancel_flag = nullptr) = 0;
+
+    virtual bool download_to_file(const HttpRequest& req,
+                                  const std::filesystem::path& dest_part_path,
+                                  DownloadProgressFn progress_cb,
+                                  const std::atomic<bool>* cancel_flag,
+                                  HttpResponse& out_response) = 0;
+};
+
+} // namespace kaiupdater

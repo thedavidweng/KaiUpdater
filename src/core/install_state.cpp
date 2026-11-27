@@ -2,77 +2,13 @@
 
 #include <cstdio>
 
+#include "kaiupdater/fs_utils.hpp"
 #include "kaiupdater/sha256.hpp"
 #include "yyjson.h"
 
 namespace kaiupdater {
 
 namespace {
-
-bool read_file_str(const std::filesystem::path& path, std::string& out, std::string& err) {
-    std::error_code ec;
-    const auto sz = std::filesystem::file_size(path, ec);
-    if (ec) {
-        err = "Unable to stat state file: " + path.string();
-        return false;
-    }
-    if (sz > 8u * 1024u * 1024u) {
-        err = "State file too large";
-        return false;
-    }
-    std::FILE* fp = std::fopen(path.string().c_str(), "rb");
-    if (!fp) {
-        err = "Unable to open state file: " + path.string();
-        return false;
-    }
-    out.resize(static_cast<std::size_t>(sz));
-    if (sz > 0 && std::fread(out.data(), 1, out.size(), fp) != out.size()) {
-        std::fclose(fp);
-        err = "Failed reading state file";
-        return false;
-    }
-    std::fclose(fp);
-    return true;
-}
-
-bool write_file_atomic(const std::filesystem::path& path, std::string_view content, std::string& err) {
-    std::error_code ec;
-    if (path.has_parent_path()) {
-        std::filesystem::create_directories(path.parent_path(), ec);
-        if (ec) {
-            err = "Failed creating directory: " + path.parent_path().string();
-            return false;
-        }
-    }
-
-    std::filesystem::path tmp = path;
-    tmp += ".tmp";
-
-    std::FILE* fp = std::fopen(tmp.string().c_str(), "wb");
-    if (!fp) {
-        err = "Unable to open temp state file for write: " + tmp.string();
-        return false;
-    }
-    if (!content.empty() && std::fwrite(content.data(), 1, content.size(), fp) != content.size()) {
-        std::fclose(fp);
-        std::filesystem::remove(tmp, ec);
-        err = "Failed writing temp state file";
-        return false;
-    }
-    std::fflush(fp);
-    std::fclose(fp);
-
-    // Note: on Horizon FAT/exFAT, rename over an existing file may fail unless removed first.
-    std::filesystem::remove(path, ec);
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) {
-        std::filesystem::remove(tmp, ec);
-        err = "Failed renaming state file into place: " + ec.message();
-        return false;
-    }
-    err.clear();
-    return true;
-}
 
 std::string get_str(yyjson_val* obj, const char* key) {
     yyjson_val* v = yyjson_obj_get(obj, key);
@@ -99,7 +35,7 @@ bool InstallStateStore::load(const std::filesystem::path& path, std::string& out
     }
 
     std::string text;
-    if (!read_file_str(path, text, out_error)) {
+    if (!read_file_bounded(path, 8u * 1024u * 1024u, text, out_error)) {
         return false;
     }
 
@@ -168,18 +104,19 @@ bool InstallStateStore::save(const std::filesystem::path& path, std::string& out
     yyjson_mut_val* recs = yyjson_mut_obj_add_obj(doc, root, "records");
 
     for (const auto& [id, rec] : records_) {
-        yyjson_mut_val* obj = yyjson_mut_obj_add_obj(doc, recs, id.c_str());
-        yyjson_mut_obj_add_str(doc, obj, "repo", rec.repo.c_str());
-        yyjson_mut_obj_add_str(doc, obj, "target_path", rec.target_path.c_str());
+        yyjson_mut_val* obj = yyjson_mut_obj(doc);
+        yyjson_mut_obj_add(recs, yyjson_mut_strcpy(doc, id.c_str()), obj);
+        yyjson_mut_obj_add_strcpy(doc, obj, "repo", rec.repo.c_str());
+        yyjson_mut_obj_add_strcpy(doc, obj, "target_path", rec.target_path.c_str());
         yyjson_mut_obj_add_uint(doc, obj, "release_id", rec.release_id);
-        yyjson_mut_obj_add_str(doc, obj, "release_tag", rec.release_tag.c_str());
+        yyjson_mut_obj_add_strcpy(doc, obj, "release_tag", rec.release_tag.c_str());
         yyjson_mut_obj_add_uint(doc, obj, "asset_id", rec.asset_id);
-        yyjson_mut_obj_add_str(doc, obj, "asset_name", rec.asset_name.c_str());
-        yyjson_mut_obj_add_str(doc, obj, "installed_sha256", rec.installed_sha256.c_str());
+        yyjson_mut_obj_add_strcpy(doc, obj, "asset_name", rec.asset_name.c_str());
+        yyjson_mut_obj_add_strcpy(doc, obj, "installed_sha256", rec.installed_sha256.c_str());
         yyjson_mut_obj_add_uint(doc, obj, "installed_at", rec.installed_at);
         yyjson_mut_val* arr = yyjson_mut_obj_add_arr(doc, obj, "installed_paths");
         for (const auto& p : rec.installed_paths) {
-            yyjson_mut_arr_add_str(doc, arr, p.c_str());
+            yyjson_mut_arr_add_strcpy(doc, arr, p.c_str());
         }
     }
 

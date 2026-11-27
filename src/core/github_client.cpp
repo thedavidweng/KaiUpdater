@@ -1,0 +1,529 @@
+#include "kaiupdater/github_client.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <charconv>
+#include <cstdio>
+
+#include "kaiupdater/fs_utils.hpp"
+#include "kaiupdater/sha256.hpp"
+#include "yyjson.h"
+
+namespace kaiupdater {
+
+namespace {
+
+constexpr std::size_t kMaxApiBodyBytes = 2u * 1024u * 1024u;
+constexpr std::size_t kMaxNotesBytes = 32u * 1024u;
+constexpr std::size_t kMaxAssetDownloadBytes = 256u * 1024u * 1024u;
+constexpr const char* kUserAgent = "KaiUpdater/0.1.0";
+
+bool ascii_iequals(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string get_str(yyjson_val* obj, const char* key, std::size_t max_len = 0) {
+    yyjson_val* v = yyjson_obj_get(obj, key);
+    if (v && yyjson_is_str(v)) {
+        const char* s = yyjson_get_str(v);
+        std::size_t len = yyjson_get_len(v);
+        if (max_len > 0 && len > max_len) {
+            len = max_len;
+        }
+        return s ? std::string(s, len) : std::string{};
+    }
+    return {};
+}
+
+std::uint64_t get_u64(yyjson_val* obj, const char* key) {
+    yyjson_val* v = yyjson_obj_get(obj, key);
+    return (v && yyjson_is_uint(v)) ? yyjson_get_uint(v) : 0;
+}
+
+bool get_bool(yyjson_val* obj, const char* key) {
+    yyjson_val* v = yyjson_obj_get(obj, key);
+    return v && yyjson_is_bool(v) && yyjson_get_bool(v);
+}
+
+bool parse_i64(std::string_view s, std::int64_t& out) {
+    if (s.empty()) return false;
+    const auto res = std::from_chars(s.data(), s.data() + s.size(), out);
+    return res.ec == std::errc{} && res.ptr == s.data() + s.size();
+}
+
+bool parse_u64(std::string_view s, std::uint64_t& out) {
+    if (s.empty()) return false;
+    const auto res = std::from_chars(s.data(), s.data() + s.size(), out);
+    return res.ec == std::errc{} && res.ptr == s.data() + s.size();
+}
+
+bool parse_release_obj(yyjson_val* obj, ReleaseMetadata& out, std::string& out_error) {
+    if (!obj || !yyjson_is_obj(obj)) {
+        out_error = "Release JSON entry is not an object";
+        return false;
+    }
+    out = ReleaseMetadata{};
+    out.id = get_u64(obj, "id");
+    out.tag_name = get_str(obj, "tag_name");
+    out.name = get_str(obj, "name");
+    out.body = get_str(obj, "body", kMaxNotesBytes);
+    out.prerelease = get_bool(obj, "prerelease");
+    out.draft = get_bool(obj, "draft");
+    out.published_at = get_str(obj, "published_at");
+    if (out.tag_name.empty()) {
+        out_error = "Release JSON missing tag_name";
+        return false;
+    }
+
+    yyjson_val* assets = yyjson_obj_get(obj, "assets");
+    if (assets && yyjson_is_arr(assets)) {
+        std::size_t idx = 0, max = 0;
+        yyjson_val* a = nullptr;
+        yyjson_arr_foreach(assets, idx, max, a) {
+            if (!yyjson_is_obj(a)) continue;
+            ReleaseAsset asset;
+            asset.id = get_u64(a, "id");
+            asset.name = get_str(a, "name");
+            asset.download_url = get_str(a, "browser_download_url");
+            asset.size = get_u64(a, "size");
+            asset.content_type = get_str(a, "content_type");
+            if (const auto d = parse_github_sha256_digest(get_str(a, "digest")); d.has_value()) {
+                asset.sha256_digest = *d;
+            }
+            if (!asset.name.empty() && !asset.download_url.empty()) {
+                out.assets.push_back(std::move(asset));
+            }
+        }
+    }
+    return true;
+}
+
+bool parse_release_payload(std::string_view json,
+                           bool allow_prerelease_list,
+                           ReleaseMetadata& out,
+                           std::string& out_error) {
+    yyjson_read_err err{};
+    yyjson_doc* doc = yyjson_read_opts(const_cast<char*>(json.data()), json.size(), 0, nullptr, &err);
+    if (!doc) {
+        out_error = std::string("Invalid GitHub JSON: ") + (err.msg ? err.msg : "parse error");
+        return false;
+    }
+
+    yyjson_val* root = yyjson_doc_get_root(doc);
+    bool ok = false;
+    if (!allow_prerelease_list) {
+        ok = parse_release_obj(root, out, out_error);
+        if (ok && (out.draft || out.prerelease)) {
+            ok = false;
+            out_error = "Latest release endpoint returned draft or prerelease";
+        }
+    } else if (yyjson_is_arr(root)) {
+        std::size_t idx = 0, max = 0;
+        yyjson_val* item = nullptr;
+        bool found = false;
+        yyjson_arr_foreach(root, idx, max, item) {
+            ReleaseMetadata candidate;
+            std::string item_err;
+            if (parse_release_obj(item, candidate, item_err) && !candidate.draft) {
+                out = std::move(candidate);
+                found = true;
+                break;
+            }
+        }
+        if (found) {
+            ok = true;
+        } else {
+            out_error = "No published non-draft releases found";
+        }
+    } else {
+        out_error = "Expected array from /releases endpoint";
+    }
+
+    yyjson_doc_free(doc);
+    return ok;
+}
+
+RateLimitInfo parse_rate_limit(const HttpResponse& resp, const RateLimitInfo& prev) {
+    RateLimitInfo info = prev;
+    std::int64_t val_i = 0;
+    std::uint64_t val_u = 0;
+    if (parse_i64(resp.header_value("x-ratelimit-limit"), val_i)) {
+        info.limit = val_i;
+    }
+    if (parse_i64(resp.header_value("x-ratelimit-remaining"), val_i)) {
+        info.remaining = val_i;
+    }
+    if (parse_u64(resp.header_value("x-ratelimit-reset"), val_u)) {
+        info.reset_epoch = val_u;
+    }
+    if (parse_u64(resp.header_value("retry-after"), val_u)) {
+        info.retry_after_sec = val_u;
+    } else {
+        info.retry_after_sec = 0;
+    }
+    return info;
+}
+
+} // namespace
+
+std::string HttpResponse::header_value(std::string_view key) const {
+    for (const auto& h : headers) {
+        if (ascii_iequals(h.name, key)) {
+            return h.value;
+        }
+    }
+    return {};
+}
+
+bool ReleaseCacheStore::load(const std::filesystem::path& path, std::string& out_error) {
+    entries_.clear();
+    rate_limit_ = RateLimitInfo{};
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+        out_error.clear();
+        return true;
+    }
+    const auto sz = std::filesystem::file_size(path, ec);
+    if (ec || sz > 8u * 1024u * 1024u) {
+        out_error = "Unable to read cache.json";
+        return false;
+    }
+    std::FILE* fp = std::fopen(path.string().c_str(), "rb");
+    if (!fp) {
+        out_error = "Cannot open cache.json";
+        return false;
+    }
+    std::string text(static_cast<std::size_t>(sz), '\0');
+    if (sz > 0 && std::fread(text.data(), 1, text.size(), fp) != text.size()) {
+        std::fclose(fp);
+        out_error = "Failed reading cache.json";
+        return false;
+    }
+    std::fclose(fp);
+
+    yyjson_read_err err{};
+    yyjson_doc* doc = yyjson_read_opts(text.data(), text.size(), 0, nullptr, &err);
+    if (!doc) {
+        out_error = "Invalid cache.json";
+        return false;
+    }
+    yyjson_val* root = yyjson_doc_get_root(doc);
+    if (yyjson_val* rl = yyjson_is_obj(root) ? yyjson_obj_get(root, "rate_limit") : nullptr;
+        rl && yyjson_is_obj(rl)) {
+        if (yyjson_val* v = yyjson_obj_get(rl, "limit"); v && yyjson_is_int(v)) {
+            rate_limit_.limit = yyjson_get_sint(v);
+        }
+        if (yyjson_val* v = yyjson_obj_get(rl, "remaining"); v && yyjson_is_int(v)) {
+            rate_limit_.remaining = yyjson_get_sint(v);
+        }
+        rate_limit_.reset_epoch = get_u64(rl, "reset_epoch");
+    }
+
+    yyjson_val* entries = yyjson_is_obj(root) ? yyjson_obj_get(root, "entries") : nullptr;
+    if (entries && yyjson_is_obj(entries)) {
+        yyjson_val* k = nullptr;
+        yyjson_obj_iter iter = yyjson_obj_iter_with(entries);
+        while ((k = yyjson_obj_iter_next(&iter))) {
+            yyjson_val* v = yyjson_obj_iter_get_val(k);
+            if (!yyjson_is_obj(v)) continue;
+            CachedReleaseEntry ce;
+            ce.cache_key = yyjson_get_str(k);
+            ce.etag = get_str(v, "etag");
+            ce.last_modified = get_str(v, "last_modified");
+            ce.checked_at = get_u64(v, "checked_at");
+            yyjson_val* rel_val = yyjson_obj_get(v, "release");
+            std::string rel_err;
+            if (rel_val && parse_release_obj(rel_val, ce.release, rel_err)) {
+                entries_.insert_or_assign(ce.cache_key, std::move(ce));
+            }
+        }
+    }
+
+    yyjson_doc_free(doc);
+    out_error.clear();
+    return true;
+}
+
+bool ReleaseCacheStore::save(const std::filesystem::path& path, std::string& out_error) const {
+    yyjson_mut_doc* doc = yyjson_mut_doc_new(nullptr);
+    if (!doc) {
+        out_error = "OOM serializing cache.json";
+        return false;
+    }
+    yyjson_mut_val* root = yyjson_mut_obj(doc);
+    yyjson_mut_doc_set_root(doc, root);
+    yyjson_mut_obj_add_int(doc, root, "schema_version", 1);
+
+    yyjson_mut_val* rl = yyjson_mut_obj_add_obj(doc, root, "rate_limit");
+    yyjson_mut_obj_add_sint(doc, rl, "limit", rate_limit_.limit);
+    yyjson_mut_obj_add_sint(doc, rl, "remaining", rate_limit_.remaining);
+    yyjson_mut_obj_add_uint(doc, rl, "reset_epoch", rate_limit_.reset_epoch);
+
+    yyjson_mut_val* entries = yyjson_mut_obj_add_obj(doc, root, "entries");
+    for (const auto& [key, ce] : entries_) {
+        yyjson_mut_val* obj = yyjson_mut_obj(doc);
+        yyjson_mut_obj_add(entries, yyjson_mut_strcpy(doc, key.c_str()), obj);
+        yyjson_mut_obj_add_strcpy(doc, obj, "etag", ce.etag.c_str());
+        yyjson_mut_obj_add_strcpy(doc, obj, "last_modified", ce.last_modified.c_str());
+        yyjson_mut_obj_add_uint(doc, obj, "checked_at", ce.checked_at);
+
+        yyjson_mut_val* rel = yyjson_mut_obj_add_obj(doc, obj, "release");
+        yyjson_mut_obj_add_uint(doc, rel, "id", ce.release.id);
+        yyjson_mut_obj_add_strcpy(doc, rel, "tag_name", ce.release.tag_name.c_str());
+        yyjson_mut_obj_add_strcpy(doc, rel, "name", ce.release.name.c_str());
+        yyjson_mut_obj_add_strcpy(doc, rel, "body", ce.release.body.c_str());
+        yyjson_mut_obj_add_bool(doc, rel, "prerelease", ce.release.prerelease);
+        yyjson_mut_obj_add_bool(doc, rel, "draft", ce.release.draft);
+        yyjson_mut_obj_add_strcpy(doc, rel, "published_at", ce.release.published_at.c_str());
+
+        yyjson_mut_val* arr = yyjson_mut_obj_add_arr(doc, rel, "assets");
+        for (const auto& a : ce.release.assets) {
+            yyjson_mut_val* ao = yyjson_mut_arr_add_obj(doc, arr);
+            yyjson_mut_obj_add_uint(doc, ao, "id", a.id);
+            yyjson_mut_obj_add_strcpy(doc, ao, "name", a.name.c_str());
+            yyjson_mut_obj_add_strcpy(doc, ao, "browser_download_url", a.download_url.c_str());
+            yyjson_mut_obj_add_uint(doc, ao, "size", a.size);
+            yyjson_mut_obj_add_strcpy(doc, ao, "content_type", a.content_type.c_str());
+            if (!a.sha256_digest.empty()) {
+                const std::string d = "sha256:" + a.sha256_digest;
+                yyjson_mut_obj_add_strcpy(doc, ao, "digest", d.c_str());
+            }
+        }
+    }
+
+    std::size_t len = 0;
+    char* json = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY, &len);
+    yyjson_mut_doc_free(doc);
+    if (!json) {
+        out_error = "Failed writing cache.json";
+        return false;
+    }
+    const bool ok = write_file_atomic(path, std::string_view(json, len), out_error);
+    std::free(json);
+    return ok;
+}
+
+std::optional<CachedReleaseEntry> ReleaseCacheStore::find(const std::string& cache_key) const {
+    const auto it = entries_.find(cache_key);
+    if (it == entries_.end()) return std::nullopt;
+    return it->second;
+}
+
+void ReleaseCacheStore::upsert(CachedReleaseEntry entry) {
+    const std::string key = entry.cache_key;
+    entries_.insert_or_assign(key, std::move(entry));
+}
+
+GitHubClient::GitHubClient(HttpClient& http) : http_(http) {}
+
+std::string GitHubClient::make_cache_key(const RepositoryEntry& entry) {
+    return entry.repo + (entry.prerelease ? "|prerelease" : "|latest");
+}
+
+std::string GitHubClient::make_release_url(const RepositoryEntry& entry) {
+    if (entry.prerelease) {
+        return "https://api.github.com/repos/" + entry.repo + "/releases?per_page=10";
+    }
+    return "https://api.github.com/repos/" + entry.repo + "/releases/latest";
+}
+
+ReleaseFetchResult GitHubClient::fetch_release(const RepositoryEntry& entry,
+                                               const AppConfig& config,
+                                               ReleaseCacheStore& cache,
+                                               std::uint64_t now_epoch,
+                                               bool force_refresh,
+                                               const std::atomic<bool>* cancel_flag) {
+    ReleaseFetchResult result;
+    const std::string cache_key = make_cache_key(entry);
+    const auto cached = cache.find(cache_key);
+    const RateLimitInfo current_rl = cache.rate_limit();
+
+    if (!force_refresh && current_rl.remaining == 0 && now_epoch > 0 && now_epoch < current_rl.reset_epoch) {
+        result.status = ReleaseFetchStatus::RateLimited;
+        result.rate_limit = current_rl;
+        if (cached.has_value()) {
+            result.release = cached->release;
+            result.from_cache = true;
+        }
+        result.error = "GitHub API rate limit exhausted until reset";
+        return result;
+    }
+
+    HttpRequest req;
+    req.url = make_release_url(entry);
+    req.bearer_token = config.github_token;
+    req.timeout_sec = config.request_timeout_sec;
+    req.max_bytes = kMaxApiBodyBytes;
+    req.headers = {
+        {"User-Agent", kUserAgent},
+        {"Accept", "application/vnd.github+json"},
+        {"X-GitHub-Api-Version", "2022-11-28"},
+    };
+
+    if (cached.has_value() && !force_refresh) {
+        if (!cached->etag.empty()) {
+            req.headers.push_back({"If-None-Match", cached->etag});
+        }
+        if (!cached->last_modified.empty()) {
+            req.headers.push_back({"If-Modified-Since", cached->last_modified});
+        }
+    }
+
+    const HttpResponse resp = http_.get(req, cancel_flag);
+    if (resp.cancelled) {
+        result.status = ReleaseFetchStatus::Cancelled;
+        result.error = "Request cancelled";
+        return result;
+    }
+
+    const RateLimitInfo updated_rl = parse_rate_limit(resp, current_rl);
+    cache.set_rate_limit(updated_rl);
+    result.rate_limit = updated_rl;
+
+    if (resp.status_code == 0) {
+        result.status = ReleaseFetchStatus::Error;
+        result.error = resp.error.empty() ? "Network failure" : resp.error;
+        return result;
+    }
+
+    if (resp.status_code == 304) {
+        if (cached.has_value()) {
+            CachedReleaseEntry updated = *cached;
+            updated.checked_at = now_epoch;
+            if (const std::string et = resp.header_value("etag"); !et.empty()) {
+                updated.etag = et;
+            }
+            if (const std::string lm = resp.header_value("last-modified"); !lm.empty()) {
+                updated.last_modified = lm;
+            }
+            cache.upsert(updated);
+            result.status = ReleaseFetchStatus::NotModifiedFromCache;
+            result.from_cache = true;
+            result.release = updated.release;
+            return result;
+        }
+        result.status = ReleaseFetchStatus::Error;
+        result.error = "Received HTTP 304 without cached release";
+        return result;
+    }
+
+    if (resp.status_code == 429 || (resp.status_code == 403 && updated_rl.remaining == 0)) {
+        result.status = ReleaseFetchStatus::RateLimited;
+        if (cached.has_value()) {
+            result.release = cached->release;
+            result.from_cache = true;
+        }
+        result.error = "GitHub API rate limit exceeded (HTTP " + std::to_string(resp.status_code) + ")";
+        return result;
+    }
+
+    if (resp.status_code < 200 || resp.status_code >= 300) {
+        result.status = ReleaseFetchStatus::Error;
+        result.error = "GitHub API returned HTTP " + std::to_string(resp.status_code);
+        return result;
+    }
+
+    ReleaseMetadata parsed;
+    std::string parse_err;
+    if (!parse_release_payload(resp.body, entry.prerelease, parsed, parse_err)) {
+        result.status = ReleaseFetchStatus::Error;
+        result.error = parse_err;
+        return result;
+    }
+
+    CachedReleaseEntry ce;
+    ce.cache_key = cache_key;
+    ce.etag = resp.header_value("etag");
+    ce.last_modified = resp.header_value("last-modified");
+    ce.checked_at = now_epoch;
+    ce.release = parsed;
+    cache.upsert(std::move(ce));
+
+    result.status = ReleaseFetchStatus::Ok;
+    result.from_cache = false;
+    result.release = std::move(parsed);
+    return result;
+}
+
+bool GitHubClient::download_text(const std::string& url,
+                                 const AppConfig& config,
+                                 std::size_t max_bytes,
+                                 const std::atomic<bool>* cancel_flag,
+                                 std::string& out_text,
+                                 std::string& out_error) {
+    HttpRequest req;
+    req.url = url;
+    req.bearer_token = config.github_token;
+    req.timeout_sec = config.request_timeout_sec;
+    req.max_bytes = max_bytes;
+    req.headers = {
+        {"User-Agent", kUserAgent},
+        {"Accept", "text/plain, application/octet-stream"},
+    };
+
+    const HttpResponse resp = http_.get(req, cancel_flag);
+    if (resp.cancelled) {
+        out_error = "Download cancelled";
+        return false;
+    }
+    if (resp.status_code < 200 || resp.status_code >= 300) {
+        out_error = resp.error.empty()
+            ? ("HTTP " + std::to_string(resp.status_code) + " fetching checksum manifest")
+            : resp.error;
+        return false;
+    }
+    out_text = resp.body;
+    out_error.clear();
+    return true;
+}
+
+bool GitHubClient::download_asset(const std::string& url,
+                                  const AppConfig& config,
+                                  const std::filesystem::path& dest_part_path,
+                                  std::uint64_t expected_size,
+                                  DownloadProgressFn progress_cb,
+                                  const std::atomic<bool>* cancel_flag,
+                                  std::string& out_error) {
+    HttpRequest req;
+    req.url = url;
+    req.bearer_token = config.github_token;
+    req.timeout_sec = config.download_timeout_sec;
+    req.max_bytes = kMaxAssetDownloadBytes;
+    req.headers = {
+        {"User-Agent", kUserAgent},
+        {"Accept", "application/octet-stream"},
+    };
+
+    HttpResponse resp;
+    const bool ok = http_.download_to_file(req, dest_part_path, std::move(progress_cb), cancel_flag, resp);
+    if (!ok || resp.cancelled) {
+        out_error = resp.cancelled
+            ? "Download cancelled"
+            : (resp.error.empty() ? "Asset download failed" : resp.error);
+        return false;
+    }
+    if (resp.status_code < 200 || resp.status_code >= 300) {
+        out_error = "HTTP " + std::to_string(resp.status_code) + " downloading asset";
+        return false;
+    }
+    if (expected_size > 0) {
+        std::error_code ec;
+        const std::uint64_t actual = std::filesystem::file_size(dest_part_path, ec);
+        if (ec || actual != expected_size) {
+            out_error = "Downloaded size mismatch (expected " + std::to_string(expected_size) +
+                        ", got " + std::to_string(actual) + ")";
+            return false;
+        }
+    }
+    out_error.clear();
+    return true;
+}
+
+} // namespace kaiupdater

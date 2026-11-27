@@ -2,10 +2,9 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
-#include <sstream>
 #include <unordered_set>
 
+#include "kaiupdater/fs_utils.hpp"
 #include "yyjson.h"
 
 namespace kaiupdater {
@@ -19,39 +18,6 @@ std::string to_lower_ascii(std::string_view s) {
         out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
     }
     return out;
-}
-
-bool read_file_text(const std::filesystem::path& path,
-                    std::string& out_text,
-                    std::string& out_error,
-                    std::size_t max_bytes = 4u * 1024u * 1024u) {
-    std::error_code ec;
-    const auto sz = std::filesystem::file_size(path, ec);
-    if (ec) {
-        out_error = "Cannot stat file: " + path.string();
-        return false;
-    }
-    if (sz > max_bytes) {
-        out_error = "File exceeds maximum allowed size: " + path.string();
-        return false;
-    }
-    std::FILE* fp = std::fopen(path.string().c_str(), "rb");
-    if (!fp) {
-        out_error = "Cannot open file: " + path.string();
-        return false;
-    }
-    out_text.resize(static_cast<std::size_t>(sz));
-    if (sz > 0) {
-        const std::size_t n = std::fread(out_text.data(), 1, out_text.size(), fp);
-        if (n != out_text.size()) {
-            std::fclose(fp);
-            out_error = "Failed reading file: " + path.string();
-            return false;
-        }
-    }
-    std::fclose(fp);
-    out_error.clear();
-    return true;
 }
 
 std::string get_opt_str(yyjson_val* obj, const char* key) {
@@ -297,7 +263,7 @@ bool load_repos_json(const std::filesystem::path& path,
                      std::vector<RepositoryEntry>& out_entries,
                      std::string& out_error) {
     std::string text;
-    if (!read_file_text(path, text, out_error)) {
+    if (!read_file_bounded(path, 4u * 1024u * 1024u, text, out_error)) {
         return false;
     }
     return parse_repos_json(text, out_entries, out_error);
@@ -349,7 +315,7 @@ bool load_app_config_json(const std::filesystem::path& path,
         return true; // config.json is optional
     }
     std::string text;
-    if (!read_file_text(path, text, out_error)) {
+    if (!read_file_bounded(path, 1024u * 1024u, text, out_error)) {
         return false;
     }
     return parse_app_config_json(text, out_config, out_error);
