@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    name: Host Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Run deterministic host tests
+        run: make host-test
+
+  switch2-release-audit:
+    name: Switch 2 Release Build & Artifact Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Build Switch 2 Release NRO and run artifact audit in pinned container
+        run: make docker-build
+
+      - name: Package and verify release artifacts
+        run: |
+          make release
+          VERSION="$(python3 -c 'import json; print(json.load(open("UPSTREAM.json"))["version"])')"
+          unzip -l "dist/release/KaiUpdater-v${VERSION}-sd.zip"
+          python3 - << 'PY'
+          import json, zipfile
+          ver = json.load(open("UPSTREAM.json"))["version"]
+          with zipfile.ZipFile(f"dist/release/KaiUpdater-v{ver}-sd.zip", "r") as zf:
+              assert zf.namelist() == ["switch/KaiUpdater/KaiUpdater.nro"]
+          PY
+          (cd dist/release && sha256sum -c SHA256SUMS)
+
+      - name: Upload release and debug symbol artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: kaiupdater-release-artifacts
+          path: |
+            dist/release/
+            dist/debug/
+          retention-days: 14
