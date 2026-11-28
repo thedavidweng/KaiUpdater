@@ -1,0 +1,75 @@
+# KaiUpdater — Configuration Reference
+
+This document lists every `repos.json` field and the files KaiUpdater keeps on the SD card, as referenced from [`README.md`](../README.md).
+
+## On-Disk Layout
+
+All KaiUpdater files on the console live under `sdmc:/config/kaiupdater/`:
+
+| File | Purpose |
+|---|---|
+| `repos.json` | The apps to manage. KaiUpdater only reads this file. |
+| `config.json` | Optional settings, such as `github_token` to raise the API quota from 60 to 5,000 requests per hour. |
+| `state.json` | `Installation Record` store (`release_id`, `release_tag`, `asset_id`, `installed_paths`, `installed_sha256`). |
+| `cache.json` | Conditional request cache (`ETag`, `Last-Modified`, cached release summary, rate-limit reset). |
+| `tmp/journal.json` | Active `Transaction Journal` (`schema_version = 2`) used for crash recovery on startup. |
+| `tmp/` | `Staging Area`, transient backups (`*.bak`), and the transaction journal. |
+
+## `repos.json` Schema (`v0.1.0`)
+
+```json
+{
+  "apps": [
+    {
+      "name": "KaiLocale",
+      "repo": "thedavidweng/kailocale",
+      "asset": "KaiLocale.nro",
+      "target": "sdmc:/switch/KaiLocale/KaiLocale.nro",
+      "sha256_asset": "SHA256SUMS"
+    },
+    {
+      "name": "Warthog",
+      "repo": "thedavidweng/warthog-switch2",
+      "asset": "*.nro",
+      "target": "sdmc:/switch/warthog/warthog.nro"
+    }
+  ]
+}
+```
+
+| Field | Required | Description |
+|---|---|---|
+| `name` | Yes | Display name shown in the app list. |
+| `repo` | Yes | GitHub repository in `owner/repo` format. |
+| `asset` | Yes | Exact asset filename or glob (`*`, `?`), matched case-sensitively against release assets. |
+| `type` | No | `nro` (default in `v0.1.0`) or `zip` (planned for `v0.2.0`). |
+| `target` | When `type=nro` | Destination `.nro` path under `sdmc:/switch/`. |
+| `extract_to` | When `type=zip` (`v0.2.0`) | Authorized root directory for validated ZIP extraction. |
+| `version_nro` | When `type=zip` (`v0.2.0`) | `.nro` path used to read the installed `NACP` version. |
+| `prerelease` | No | `true` to consider non-draft prereleases via `/releases`; default `false` (`/releases/latest`). |
+| `sha256_asset` | No | Checksum manifest asset name (for example `SHA256SUMS`), used alongside GitHub's asset `digest`. If set but missing from a release, the update is refused. |
+
+## `config.json`
+
+```json
+{
+  "github_token": "github_pat_...",
+  "request_timeout_sec": 20
+}
+```
+
+The token is only sent to `https://api.github.com/`. Use a fine-grained token with no extra permissions; public release data needs none.
+
+## Status Labels
+
+| Label | Meaning |
+|---|---|
+| **Up To Date** | The installed version matches the latest release. |
+| **Update Available** | A newer release exists. Eligible for `Y` batch updates when verified. |
+| **Not Installed** | The `target` file does not exist yet. |
+| **Asset Changed** | Same release tag, but the asset ID or digest changed. Reinstall manually. |
+| **Local Newer** / **Unknown Version** | The installed file is newer than, or cannot be compared with, the release. Overwriting needs confirmation. |
+| **Ambiguous Asset** | More than one release asset matches `asset`. Use a more specific name. |
+| **Missing Checksum** | `sha256_asset` is configured but the release does not include it. |
+| **Blocked Target** | `target` is a protected path or outside `sdmc:/switch/*.nro`. |
+| **Rate Limited** / **Check Error** | GitHub refused or failed the request. Cached data is shown when available. |
