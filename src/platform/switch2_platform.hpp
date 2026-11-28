@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -58,9 +59,9 @@ private:
 
     AppletHookCookie applet_hook_cookie_{};
     bool hooks_registered_ = false;
-    bool boundary_reset_pending_ = false;
-    bool operation_mode_changed_pending_ = false;
-    bool resume_pending_ = false;
+    std::atomic<bool> boundary_reset_pending_{false};
+    std::atomic<bool> operation_mode_changed_pending_{false};
+    std::atomic<bool> resume_pending_{false};
 
     Framebuffer fb_{};
     bool fb_initialized_ = false;

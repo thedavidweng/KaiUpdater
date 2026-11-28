@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -38,6 +39,7 @@ struct RateLimitInfo {
     std::int64_t remaining = -1;
     std::uint64_t reset_epoch = 0;
     std::uint64_t retry_after_sec = 0;
+    std::uint64_t cooldown_until_epoch = 0;
 };
 
 class ReleaseCacheStore {
@@ -64,8 +66,16 @@ enum class ReleaseFetchStatus {
     Error,
 };
 
+enum class ReleaseFreshness {
+    Fresh,
+    ValidatedNotModified,
+    StaleCache,
+    StaleOnRateLimit,
+};
+
 struct ReleaseFetchResult {
     ReleaseFetchStatus status = ReleaseFetchStatus::Error;
+    ReleaseFreshness freshness = ReleaseFreshness::Fresh;
     bool from_cache = false;
     std::optional<ReleaseMetadata> release;
     RateLimitInfo rate_limit;
@@ -78,6 +88,7 @@ public:
 
     static std::string make_cache_key(const RepositoryEntry& entry);
     static std::string make_release_url(const RepositoryEntry& entry);
+    static bool is_trusted_api_url(std::string_view url);
 
     ReleaseFetchResult fetch_release(const RepositoryEntry& entry,
                                      const AppConfig& config,

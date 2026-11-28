@@ -9,17 +9,23 @@ Interrupting a direct write to an `.nro` on SD (`sdmc:/`) can leave a truncated 
 
 ## Decision
 
-1. **Staging & Transaction Journal (`v0.1.0` single-NRO):**
-   - Download into `sdmc:/config/kaiupdater/tmp/<id>.part`.
-   - Validate downloaded byte length, SHA-256 (`asset.digest` and/or `sha256_asset` manifest), and valid `NRO0`/`ASET` structure (plus warn/flag if `OUN0` is missing/Switch1).
-   - Write `sdmc:/config/kaiupdater/journal.json` before mutating `target`.
-   - Move existing `target` to `<target>.bak` (or backup in `tmp/`), rename staged file to `target`, update `journal.json` to `committed`, remove backup, update `state.json`, and clear `journal.json`.
-   - On failure or startup recovery, inspect `journal.json` and restore `<target>.bak` if `target` is missing or incomplete.
-2. **Protected Paths:**
-   - Hard-deny any destination resolving outside `sdmc:/` or matching `sdmc:/kaihen/`, `sdmc:/atmosphere/`, `sdmc:/bootloader/`, `sdmc:/hbmenu.nro`, system partitions, or the running `KaiUpdater.nro` path.
+1. **Write-Ahead Transaction Protocol & Staging (`v0.1.0` single-NRO):**
+   - Check SD free space via `available_storage_bytes()` (`std::filesystem::space` / `libounce` `fsdev_statvfs`) before download and before commit.
+   - Download into `sdmc:/config/kaiupdater/tmp/tx_<hash16>_stage.part` using `fflush`/`fsync`/`fclose`.
+   - Validate byte length, SHA-256 (`asset.digest` and/or mandatory `sha256_asset` manifest when configured; disclose assets without cryptographic verification and exclude them from unattended batch updates), and valid Switch 2 `NRO0`/`MOD0`/`OUN0 (platform == 2)`/`ASET` structure.
+   - Revalidate existing target hash immediately before backup so external changes (e.g., FTP) are never silently overwritten.
+   - Execute write-ahead phases in `sdmc:/config/kaiupdater/tmp/journal.json` (`schema_version = 2`):
+     1. Persist `Prepared` journal before touching target.
+     2. Move existing target to `tx_<hash16>_backup.bak` using non-destructive `.prev` preservation (`fsdev_rename` refuses overwrite).
+     3. Persist `Promoting` journal, promote stage -> target, verify target SHA-256.
+     4. Persist `Promoted` journal, write `state.json`, persist `Committed` journal.
+     5. Only after `state.json` + `Committed` succeed, remove backup, stage, and journal.
+   - Recovery on startup is idempotent: `CorruptJournalPreserved` / `Failed` leaves evidence on disk and blocks new installations (`recovery_required = true`) until resolved.
+2. **Authorized Destinations & Protected Paths:**
+   - `v0.1.0` restricts single-NRO installations to normalized `sdmc:/switch/*.nro` paths (`is_authorized_v1_nro_target`) and hard-denies `sdmc:/kaihen/`, `sdmc:/atmosphere/`, `sdmc:/bootloader/`, `sdmc:/hbmenu.nro`, `sdmc:/switch/hbmenu.nro`, `sdmc:/config/kaiupdater/`, system partitions, and `self_nro_rel_path`.
 3. **Self-Update Policy:**
    - Self-update is **disabled** in `v0.1.0` and `v0.2.0` (`Protected Path` rejection when targeting `KaiUpdater.nro`). It will be enabled only in `v1.0.0` after running-binary replacement behavior under `ounce-hbloader` is verified on physical Switch 2 hardware.
 
 ## Consequences
 
-- We do **not** claim hardware power-loss atomicity on FAT32/exFAT (`sdmc:`); instead we provide deterministic staging, pre-commit validation, and journaled rollback recovery for interrupted operations.
+- We explicitly distinguish **process-crash recovery** (guaranteed by write-ahead journaling, `.prev` preservation, and backup retention until `state.json` commit) from **power-loss durability** on FAT32/exFAT (`sdmc:`): we do **not** claim filesystem rename atomicity or physical media power-loss durability without hardware evidence.

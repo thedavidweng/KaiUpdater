@@ -70,6 +70,28 @@ void test_sha256() {
            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     assert(kaiupdater::sha256_hex("abc") ==
            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    // NIST 448-bit & 2-block vectors
+    assert(kaiupdater::sha256_hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
+           "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    assert(kaiupdater::sha256_hex(
+               "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmno"
+               "ijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu") ==
+           "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1");
+
+    // Block-boundary (55, 56, 63, 64, 65 bytes) and incremental chunked update parity
+    for (std::size_t len : {55u, 56u, 63u, 64u, 65u, 131073u}) {
+        std::string buf(len, '\0');
+        for (std::size_t i = 0; i < len; ++i) {
+            buf[i] = static_cast<char>('A' + (i % 26));
+        }
+        const std::string one_shot = kaiupdater::sha256_hex(buf);
+        kaiupdater::Sha256 inc;
+        for (std::size_t off = 0; off < len; off += 17) {
+            const std::size_t n = std::min<std::size_t>(17, len - off);
+            inc.update(std::string_view(buf.data() + off, n));
+        }
+        assert(inc.finalize_hex() == one_shot);
+    }
 
     const auto gh = kaiupdater::parse_github_sha256_digest(
         "SHA256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD");
@@ -104,9 +126,30 @@ void test_nro_parser() {
     assert(m1.valid_nro && m1.valid_nacp);
     assert(m1.platform == kaiupdater::NroPlatformTarget::Unknown);
 
-    // Malformed / truncated inputs
+    // Malformed / truncated / out-of-range NRO structures
     std::vector<std::uint8_t> bad(64, 0);
     assert(!kaiupdater::parse_nro_memory(bad).valid_nro);
+
+    // Bad mod_offset pointing outside nro_size
+    auto bad_mod = ns2;
+    write_le32(bad_mod, 4, 0x1F0);
+    assert(!kaiupdater::parse_nro_memory(bad_mod).valid_nro);
+
+    // Non-NRO0 segment out of bounds (text_offset + text_size > nro_size)
+    auto bad_seg = ns2;
+    write_le32(bad_seg, 0x20, 0x100);
+    write_le32(bad_seg, 0x24, 0x180);
+    assert(!kaiupdater::parse_nro_memory(bad_seg).valid_nro);
+
+    // Overlapping icon and NACP inside ASET
+    auto bad_aset = ns2;
+    write_le64(bad_aset, 0x200 + 24, 0x38 + 4);
+    assert(!kaiupdater::parse_nro_memory(bad_aset).valid_aset);
+
+    // Truncated ASET NACP size (< 0x4000)
+    auto bad_nacp = ns2;
+    write_le64(bad_nacp, 0x200 + 32, 0x1000);
+    assert(!kaiupdater::parse_nro_memory(bad_nacp).valid_aset);
 }
 
 void test_version() {

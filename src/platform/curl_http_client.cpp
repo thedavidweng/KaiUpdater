@@ -2,8 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
+
+#include "kaiupdater/fs_utils.hpp"
+#include "kaiupdater/github_client.hpp"
 
 namespace kaiupdater {
 
@@ -115,18 +119,26 @@ int xferinfo_cb(void* userdata, curl_off_t dltotal, curl_off_t dlnow, curl_off_t
 
 } // namespace
 
+CurlHttpClient::ShareHolder::~ShareHolder() {
+    if (handle) {
+        curl_share_cleanup(handle);
+        handle = nullptr;
+    }
+}
+
 CurlHttpClient::~CurlHttpClient() {
     shutdown();
 }
 
-CURLSH* CurlHttpClient::create_share() {
-    CURLSH* s = curl_share_init();
-    if (!s) return nullptr;
-    curl_share_setopt(s, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
-    curl_share_setopt(s, CURLSHOPT_LOCKFUNC, curl_lock_cb);
-    curl_share_setopt(s, CURLSHOPT_UNLOCKFUNC, curl_unlock_cb);
-    curl_share_setopt(s, CURLSHOPT_USERDATA, lock_array_);
-    return s;
+std::shared_ptr<CurlHttpClient::ShareHolder> CurlHttpClient::create_share() {
+    auto holder = std::make_shared<ShareHolder>();
+    holder->handle = curl_share_init();
+    if (!holder->handle) return nullptr;
+    curl_share_setopt(holder->handle, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+    curl_share_setopt(holder->handle, CURLSHOPT_LOCKFUNC, curl_lock_cb);
+    curl_share_setopt(holder->handle, CURLSHOPT_UNLOCKFUNC, curl_unlock_cb);
+    curl_share_setopt(holder->handle, CURLSHOPT_USERDATA, holder->lock_array);
+    return holder;
 }
 
 bool CurlHttpClient::init() {
@@ -134,7 +146,10 @@ bool CurlHttpClient::init() {
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
         return false;
     }
-    share_ = create_share();
+    {
+        std::lock_guard<std::mutex> lock(share_mutex_);
+        share_ = create_share();
+    }
     initialized_ = true;
     return true;
 }
@@ -143,10 +158,7 @@ void CurlHttpClient::shutdown() {
     if (!initialized_) return;
     {
         std::lock_guard<std::mutex> lock(share_mutex_);
-        if (share_) {
-            curl_share_cleanup(share_);
-            share_ = nullptr;
-        }
+        share_.reset();
     }
     curl_global_cleanup();
     initialized_ = false;
@@ -154,21 +166,20 @@ void CurlHttpClient::shutdown() {
 
 void CurlHttpClient::reset_network_state() {
     std::lock_guard<std::mutex> lock(share_mutex_);
-    if (share_) {
-        curl_share_cleanup(share_);
-    }
+    if (!initialized_) return;
     share_ = create_share();
     fresh_connect_pending_.store(true, std::memory_order_relaxed);
 }
 
-void CurlHttpClient::apply_common_opts(CURL* curl,
-                                       const HttpRequest& req,
-                                       struct curl_slist*& out_headers) {
+std::shared_ptr<CurlHttpClient::ShareHolder> CurlHttpClient::apply_common_opts(
+    CURL* curl, const HttpRequest& req, struct curl_slist*& out_headers) {
     curl_easy_setopt(curl, CURLOPT_URL, req.url.c_str());
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
     curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS);
+    // Keep credentials strictly confined to the initial trusted origin.
+    curl_easy_setopt(curl, CURLOPT_UNRESTRICTED_AUTH, 0L);
     // Strict TLS certificate verification via Horizon ssl service.
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
@@ -180,11 +191,13 @@ void CurlHttpClient::apply_common_opts(CURL* curl,
     curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 65536L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
 
+    std::shared_ptr<ShareHolder> held_share;
     {
         std::lock_guard<std::mutex> lock(share_mutex_);
-        if (share_) {
-            curl_easy_setopt(curl, CURLOPT_SHARE, share_);
-        }
+        held_share = share_;
+    }
+    if (held_share && held_share->handle) {
+        curl_easy_setopt(curl, CURLOPT_SHARE, held_share->handle);
     }
     if (fresh_connect_pending_.exchange(false, std::memory_order_relaxed)) {
         curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1L);
@@ -195,13 +208,14 @@ void CurlHttpClient::apply_common_opts(CURL* curl,
         const std::string line = h.name + ": " + h.value;
         out_headers = curl_slist_append(out_headers, line.c_str());
     }
-    if (!req.bearer_token.empty()) {
+    if (!req.bearer_token.empty() && GitHubClient::is_trusted_api_url(req.url)) {
         const std::string auth = "Authorization: Bearer " + req.bearer_token;
         out_headers = curl_slist_append(out_headers, auth.c_str());
     }
     if (out_headers) {
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, out_headers);
     }
+    return held_share;
 }
 
 HttpResponse CurlHttpClient::get(const HttpRequest& req, const std::atomic<bool>* cancel_flag) {
@@ -218,7 +232,7 @@ HttpResponse CurlHttpClient::get(const HttpRequest& req, const std::atomic<bool>
     }
 
     struct curl_slist* headers = nullptr;
-    apply_common_opts(curl, req, headers);
+    auto held_share = apply_common_opts(curl, req, headers);
 
     MemoryWriteCtx write_ctx{&resp.body, req.max_bytes, cancel_flag, false, false};
     ProgressCtx prog_ctx{nullptr, cancel_flag, false};
@@ -236,6 +250,7 @@ HttpResponse CurlHttpClient::get(const HttpRequest& req, const std::atomic<bool>
 
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
+    held_share.reset();
 
     if (write_ctx.cancelled || prog_ctx.cancelled) {
         resp.cancelled = true;
@@ -289,7 +304,7 @@ bool CurlHttpClient::download_to_file(const HttpRequest& req,
     }
 
     struct curl_slist* headers = nullptr;
-    apply_common_opts(curl, req, headers);
+    auto held_share = apply_common_opts(curl, req, headers);
 
     FileWriteCtx write_ctx{fp, 0, req.max_bytes, cancel_flag, false, false, false};
     ProgressCtx prog_ctx{std::move(progress_cb), cancel_flag, false};
@@ -305,10 +320,11 @@ bool CurlHttpClient::download_to_file(const HttpRequest& req,
     const CURLcode rc = curl_easy_perform(curl);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &out_response.status_code);
 
-    std::fflush(fp);
-    std::fclose(fp);
+    const bool flush_ok = (std::fflush(fp) == 0);
+    const bool close_ok = (std::fclose(fp) == 0);
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
+    held_share.reset();
 
     if (write_ctx.cancelled || prog_ctx.cancelled) {
         std::filesystem::remove(dest_part_path, ec);
@@ -321,9 +337,9 @@ bool CurlHttpClient::download_to_file(const HttpRequest& req,
         out_response.error = "Download exceeded maximum allowed size";
         return false;
     }
-    if (write_ctx.io_error) {
+    if (write_ctx.io_error || !flush_ok || !close_ok) {
         std::filesystem::remove(dest_part_path, ec);
-        out_response.error = "Filesystem write error while downloading";
+        out_response.error = "Filesystem flush/close error while downloading";
         return false;
     }
     if (rc != CURLE_OK) {

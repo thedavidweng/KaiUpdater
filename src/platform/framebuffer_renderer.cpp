@@ -65,12 +65,15 @@ ThemePalette get_palette(bool dark) {
 RgbaColor status_color(UpdateStatus st, const ThemePalette& pal) {
     switch (st) {
     case UpdateStatus::UpdateAvailable: return pal.blue;
+    case UpdateStatus::AssetChanged: return pal.amber;
     case UpdateStatus::UpToDate: return pal.green;
     case UpdateStatus::NotInstalled: return pal.accent;
     case UpdateStatus::LocalNewer:
     case UpdateStatus::UnknownVersion:
     case UpdateStatus::UnsupportedPackageType: return pal.amber;
     case UpdateStatus::AmbiguousAsset:
+    case UpdateStatus::MissingChecksumManifest:
+    case UpdateStatus::UnauthorizedTarget:
     case UpdateStatus::RateLimited:
     case UpdateStatus::CheckError: return pal.red;
     case UpdateStatus::NotChecked: return pal.muted;
@@ -569,10 +572,11 @@ void FramebufferRenderer::render(std::uint8_t* buffer,
     // Banner
     if (!view.banner.empty()) {
         fill_rect(s, layout.banner, pal.card_bg);
-        stroke_rect(s, layout.banner, 1, pal.border);
+        stroke_rect(s, layout.banner, 1, view.recovery_required ? pal.red : pal.border);
         draw_text(s, layout.banner.x + 16,
                   layout.banner.y + (layout.banner.h + sub_px * 7 / 10) / 2,
-                  sub_px, view.banner, pal.accent, layout.banner.w - 32);
+                  sub_px, view.banner, view.recovery_required ? pal.red : pal.accent,
+                  layout.banner.w - 32);
     }
 
     // Empty state or app rows

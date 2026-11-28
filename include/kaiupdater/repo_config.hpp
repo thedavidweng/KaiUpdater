@@ -52,6 +52,11 @@ std::filesystem::path resolve_sdmc_path(std::string_view canonical_rel,
 bool is_protected_path(std::string_view raw_or_rel_path,
                        std::string_view self_nro_rel_path = "switch/KaiUpdater/KaiUpdater.nro");
 
+/// Returns true iff `raw_or_rel_path` is an authorized v0.1.0 NRO destination:
+/// normalized under "switch/", ending with ".nro", and not a Protected Path.
+bool is_authorized_v1_nro_target(std::string_view raw_or_rel_path,
+                                 std::string_view self_nro_rel_path = "switch/KaiUpdater/KaiUpdater.nro");
+
 bool parse_repos_json(std::string_view json,
                       std::vector<RepositoryEntry>& out_entries,
                       std::string& out_error);

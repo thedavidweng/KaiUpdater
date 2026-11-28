@@ -33,7 +33,10 @@ UiAppRow to_ui_row(const ManagedAppStatus& st, std::shared_ptr<const DecodedIcon
     }
     r.status = st.status;
     r.status_detail = st.status_detail;
+    r.freshness = st.freshness;
     r.protected_target = st.protected_target;
+    r.unauthorized_target = st.unauthorized_target;
+    r.has_cryptographic_verification = st.has_cryptographic_verification;
     r.from_cache = st.from_cache;
     r.icon = std::move(icon);
     return r;
@@ -94,6 +97,7 @@ bool UpdaterController::handle_worker_events() {
         switch (ev.kind) {
         case WorkerEvent::Kind::InventoryLoaded:
             view_.busy = false;
+            view_.recovery_required = ev.recovery_required;
             if (!ev.rate_limit_label.empty()) {
                 view_.rate_limit_label = ev.rate_limit_label;
             }
@@ -114,6 +118,13 @@ bool UpdaterController::handle_worker_events() {
                 view_.selected = 0;
                 view_.scroll_offset = 0;
                 view_.banner = ev.text.empty() ? "Press X to check GitHub releases" : ev.text;
+            }
+            if (view_.recovery_required) {
+                view_.modal = ModalKind::Error;
+                view_.modal_title = "Recovery Required";
+                view_.modal_body = ev.text +
+                    "\nNew installations are blocked until unresolved recovery artifacts under "
+                    "sdmc:/config/kaiupdater/tmp/ are inspected or cleared.";
             }
             set_viewport(view_.viewport_w, view_.viewport_h);
             break;
@@ -149,20 +160,32 @@ bool UpdaterController::handle_worker_events() {
 
         case WorkerEvent::Kind::InstallItemDone:
             apply_app_update(ev.index, ev.single_app);
+            if (ev.recovery_required) {
+                view_.recovery_required = true;
+            }
             if (!ev.ok && !ev.cancelled && !ev.text.empty()) {
                 view_.modal = ModalKind::Error;
-                view_.modal_title = "Install Failed";
+                view_.modal_title = ev.recovery_required ? "Recovery Required" : "Install Failed";
                 view_.modal_body = ev.text;
             }
             break;
 
         case WorkerEvent::Kind::BatchFinished:
             view_.busy = false;
+            if (ev.recovery_required) {
+                view_.recovery_required = true;
+            }
             if (view_.modal == ModalKind::Progress) {
                 view_.modal = ModalKind::None;
             }
             view_.banner = ev.text;
             set_viewport(view_.viewport_w, view_.viewport_h);
+            break;
+
+        case WorkerEvent::Kind::NetworkResetDone:
+            if (ev.recovery_required) {
+                view_.recovery_required = true;
+            }
             break;
         }
     }
@@ -189,25 +212,60 @@ void UpdaterController::open_primary_action() {
     if (view_.rows.empty() || view_.selected >= raw_apps_.size()) {
         return;
     }
+    if (view_.recovery_required) {
+        view_.modal = ModalKind::Error;
+        view_.modal_title = "Recovery Required";
+        view_.modal_body = "Installations are blocked while an unresolved or corrupt transaction "
+                           "journal exists in sdmc:/config/kaiupdater/tmp/.";
+        return;
+    }
+
     const auto& st = raw_apps_[view_.selected];
     const auto& row = view_.rows[view_.selected];
 
-    if (st.protected_target) {
+    if (st.protected_target || st.unauthorized_target ||
+        st.status == UpdateStatus::UnauthorizedTarget) {
         view_.modal = ModalKind::Error;
-        view_.modal_title = "Protected Path";
+        view_.modal_title = "Blocked Target";
         view_.modal_body = "Writes to " + row.target_rel + " are blocked in v0.1.0.";
         return;
     }
 
-    if (st.status == UpdateStatus::UpdateAvailable || st.status == UpdateStatus::NotInstalled) {
+    if (st.configured_checksum_missing || st.status == UpdateStatus::MissingChecksumManifest) {
+        view_.modal = ModalKind::Error;
+        view_.modal_title = row.name + " — Missing Checksum";
+        view_.modal_body = st.status_detail;
+        return;
+    }
+
+    auto verification_note = [&]() -> std::string {
+        if (!st.has_cryptographic_verification) {
+            return "\nWARNING: No cryptographic digest or checksum manifest available for this asset.";
+        }
+        return "\nVerification: SHA-256 digest / checksum manifest";
+    };
+
+    if (st.status == UpdateStatus::UpdateAvailable ||
+        st.status == UpdateStatus::NotInstalled ||
+        st.status == UpdateStatus::AssetChanged) {
         pending_action_ = PendingAction::SingleInstall;
         pending_indices_ = {view_.selected};
         view_.modal = ModalKind::ConfirmAction;
-        view_.modal_focus_confirm = true;
-        view_.modal_title = (st.status == UpdateStatus::NotInstalled ? "Install " : "Update ") + row.name;
-        view_.modal_confirm_label = (st.status == UpdateStatus::NotInstalled) ? "Install" : "Update";
+        view_.modal_focus_confirm =
+            (st.status != UpdateStatus::AssetChanged) && st.has_cryptographic_verification;
+        if (st.status == UpdateStatus::NotInstalled) {
+            view_.modal_title = "Install " + row.name;
+            view_.modal_confirm_label = "Install";
+        } else if (st.status == UpdateStatus::AssetChanged) {
+            view_.modal_title = "Asset Changed: " + row.name;
+            view_.modal_confirm_label = "Reinstall";
+        } else {
+            view_.modal_title = "Update " + row.name;
+            view_.modal_confirm_label = "Update";
+        }
         view_.modal_body = "Target: sdmc:/" + row.target_rel + "\nRelease: " + row.remote_version +
-                           "\nAsset: " + (st.selected_asset.has_value() ? st.selected_asset->name : "");
+                           "\nAsset: " + (st.selected_asset.has_value() ? st.selected_asset->name : "") +
+                           verification_note();
         return;
     }
 
@@ -219,7 +277,7 @@ void UpdaterController::open_primary_action() {
         view_.modal_title = "Confirm Overwrite: " + row.name;
         view_.modal_confirm_label = "Overwrite";
         view_.modal_body = st.status_detail + "\nTarget: sdmc:/" + row.target_rel +
-                           "\nRemote: " + row.remote_version;
+                           "\nRemote: " + row.remote_version + verification_note();
         return;
     }
 
@@ -240,9 +298,24 @@ void UpdaterController::open_primary_action() {
 }
 
 void UpdaterController::open_batch_confirm() {
+    if (view_.recovery_required) {
+        view_.modal = ModalKind::Error;
+        view_.modal_title = "Recovery Required";
+        view_.modal_body = "Batch updates are blocked while an unresolved or corrupt transaction "
+                           "journal exists in sdmc:/config/kaiupdater/tmp/.";
+        return;
+    }
     const auto indices = select_batch_update_indices(raw_apps_);
+    std::size_t unverified_updates = 0;
+    for (const auto& st : raw_apps_) {
+        if (st.status == UpdateStatus::UpdateAvailable && !st.has_cryptographic_verification) {
+            ++unverified_updates;
+        }
+    }
     if (indices.empty()) {
-        view_.banner = "No outdated apps eligible for batch update";
+        view_.banner = unverified_updates > 0
+            ? ("Skipped " + std::to_string(unverified_updates) + " unverified update(s); confirm individually with A")
+            : "No verified updates eligible for batch update";
         return;
     }
     pending_action_ = PendingAction::BatchInstall;
@@ -252,7 +325,12 @@ void UpdaterController::open_batch_confirm() {
     view_.modal_title = "Batch Update (" + std::to_string(indices.size()) + " apps)";
     view_.modal_confirm_label = "Update All";
     view_.modal_body = "Updates " + std::to_string(indices.size()) +
-                       " outdated app(s). LocalNewer, UnknownVersion, and Ambiguous entries are skipped.";
+                       " verified app(s). LocalNewer, UnknownVersion, AssetChanged, Ambiguous, and "
+                       "unverified entries are skipped.";
+    if (unverified_updates > 0) {
+        view_.modal_body += "\n(" + std::to_string(unverified_updates) +
+                            " unverified update(s) require manual confirmation via A)";
+    }
 }
 
 void UpdaterController::open_notes_modal() {
@@ -476,6 +554,13 @@ AppShell::AppShell(PlatformServices& platform, WorkerBackend& worker)
 
 ShellOutcome AppShell::run() {
     ScopedTeardowns teardowns{platform_, {}};
+    struct WorkerShutdownGuard {
+        WorkerBackend& worker;
+        ~WorkerShutdownGuard() {
+            worker.request_cancel();
+            worker.shutdown();
+        }
+    } worker_guard{worker_};
 
     struct InitStep {
         const char* name;
@@ -555,7 +640,7 @@ ShellOutcome AppShell::run() {
         }
 
         if (snap.network_resumed) {
-            platform_.reset_network();
+            worker_.request_network_reset();
             controller.set_network_connected(platform_.is_network_connected());
             resized = true;
         }

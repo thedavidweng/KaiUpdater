@@ -30,7 +30,7 @@ A clean host test run or Docker cross-build does **not** establish hardware comp
 | 2 | Launches cleanly under `ounce-hbloader` with zero `nro-cleanup.txt` errors. | `not tested` | |
 | 3 | Reads `sdmc:/config/kaiupdater/repos.json` and displays local `NACP` versions accurately. | `not tested` | |
 | 4 | HTTPS requests to `api.github.com` succeed with `CURLOPT_SSL_VERIFYPEER=1` and `CURLOPT_SSL_VERIFYHOST=2`. | `not tested` | Critical TLS assumption check |
-| 5 | `ETag` / `If-None-Match` conditional re-checks return 304 without consuming core rate limit. | `not tested` | |
+| 5 | `ETag` / `If-None-Match` conditional re-checks return 304 and preserve cached metadata while honoring primary/secondary rate limits and `Retry-After` cooldowns. | `not tested` | Do not assume 304 requests are exempt under all GitHub anonymous or secondary limits |
 | 6 | UI remains responsive (non-blocking) during network checks; D-Pad, Stick, Touch, A/B/X/Y/L/R/+ work. | `not tested` | |
 | 7 | Dock/undock resolution changes and sleep/wake resume recover display and network cleanly. | `not tested` | |
 | 8 | Clean exit (`+`) returns to `hbmenu` without modifying any SD files outside `config/kaiupdater/cache.json`. | `not tested` | |
@@ -41,9 +41,9 @@ A clean host test run or Docker cross-build does **not** establish hardware comp
 
 | # | Acceptance Criterion | Status | Notes |
 |---:|---|---|---|
-| 1 | Single `.nro` download streams to `tmp/`, verifies SHA-256 + `NRO0`/`ASET`, and commits atomically via backup/journal. | `not tested` | |
+| 1 | Single `.nro` download streams to `tmp/`, verifies SHA-256 + `NRO0`/`MOD0`/`OUN0 (platform=2)`/`ASET`, checks SD space, and commits via write-ahead journal and backup preservation (crash recovery, not hardware power-loss atomicity). | `not tested` | |
 | 2 | Canceling mid-download (`B`) leaves existing `.nro` untouched and cleans temporary files. | `not tested` | |
-| 3 | Batch update (`Y`) updates only `UpdateAvailable` entries and skips `UpToDate`, `LocalNewer`, `UnknownVersion`, and `AmbiguousAsset`. | `not tested` | |
+| 3 | Batch update (`Y`) updates only verified `UpdateAvailable` entries and skips `UpToDate`, `AssetChanged`, `LocalNewer`, `UnknownVersion`, `AmbiguousAsset`, `MissingChecksumManifest`, `UnauthorizedTarget`, and unverified assets. | `not tested` | |
 | 4 | Modifying an installed `.nro` externally invalidates `state.json` on next scan and re-reads `NACP`. | `not tested` | |
-| 5 | Interrupted transaction recovery (`journal.json`) restores backup on next launch. | `not tested` | |
-| 6 | Protected paths (`kaihen/`, `hbmenu.nro`, `KaiUpdater.nro`) are rejected without modification. | `not tested` | |
+| 5 | Interrupted transaction recovery (`journal.json`) restores backup idempotently on next launch, preserves corrupt journals, and blocks new writes while unresolved. | `not tested` | |
+| 6 | Protected paths (`kaihen/`, `hbmenu.nro`, `KaiUpdater.nro`) and destinations outside `sdmc:/switch/*.nro` are rejected without modification. | `not tested` | |

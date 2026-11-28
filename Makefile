@@ -25,7 +25,7 @@ INCLUDES	:=	include src third_party/yyjson
 #---------------------------------------------------------------------------------
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 
-.PHONY: all switch2 host-test test docker-image docker-build audit release clean clean-host
+.PHONY: all switch2 host-test host-test-sanitizers test docker-image docker-build audit release clean clean-host
 
 ifeq ($(strip $(DEVKITPRO)),)
 all: host-test
@@ -34,16 +34,56 @@ all: switch2
 endif
 
 CORE_SRCS := $(wildcard src/core/*.cpp)
+TEST_SRCS := $(wildcard tests/test_*.cpp)
 YYJSON_OBJ := $(HOST_BUILD)/yyjson.o
 
 host-test:
-	@mkdir -p $(HOST_BUILD)
+	@mkdir -p $(HOST_BUILD)/objs
 	$(HOST_CC) $(HOST_CFLAGS) -Wno-unused-const-variable -c third_party/yyjson/yyjson.c -o $(YYJSON_OBJ)
-	@for test_src in $(wildcard tests/test_*.cpp); do \
+	@pids=""; for src in $(CORE_SRCS); do \
+		obj=$(HOST_BUILD)/objs/$$(basename $$src .cpp).o; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson -c $$src -o $$obj & pids="$$pids $$!"; \
+	done; for p in $$pids; do wait $$p || exit 1; done
+	@pids=""; for test_src in $(TEST_SRCS); do \
 		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp); \
 		echo "[host-test] Building $$bin"; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson $(CORE_SRCS) $(YYJSON_OBJ) $$test_src -o $$bin || exit 1; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs/*.o $(YYJSON_OBJ) -pthread -o $$bin & pids="$$pids $$!"; \
+	done; for p in $$pids; do wait $$p || exit 1; done
+	@for test_src in $(TEST_SRCS); do \
+		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp); \
+		echo "[host-test] Running $$bin"; \
 		$$bin || exit 1; \
+	done
+
+host-test-sanitizers:
+	@mkdir -p $(HOST_BUILD)/objs_asan $(HOST_BUILD)/objs_tsan
+	$(HOST_CC) $(HOST_CFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wno-unused-const-variable -c third_party/yyjson/yyjson.c -o $(HOST_BUILD)/yyjson_asan.o
+	@pids=""; for src in $(CORE_SRCS); do \
+		obj=$(HOST_BUILD)/objs_asan/$$(basename $$src .cpp).o; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson -c $$src -o $$obj & pids="$$pids $$!"; \
+	done; for p in $$pids; do wait $$p || exit 1; done
+	@pids=""; for test_src in $(TEST_SRCS); do \
+		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp)_asan; \
+		echo "[asan+ubsan] Building $$bin"; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs_asan/*.o $(HOST_BUILD)/yyjson_asan.o -pthread -o $$bin & pids="$$pids $$!"; \
+	done; for p in $$pids; do wait $$p || exit 1; done
+	@for test_src in $(TEST_SRCS); do \
+		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp)_asan; \
+		echo "[asan+ubsan] Running $$bin"; \
+		$$bin || exit 1; \
+	done
+	$(HOST_CC) $(HOST_CFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Wno-unused-const-variable -c third_party/yyjson/yyjson.c -o $(HOST_BUILD)/yyjson_tsan.o
+	@pids=""; for src in $(CORE_SRCS); do \
+		obj=$(HOST_BUILD)/objs_tsan/$$(basename $$src .cpp).o; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson -c $$src -o $$obj & pids="$$pids $$!"; \
+	done; for p in $$pids; do wait $$p || exit 1; done
+	@for test_src in tests/test_updater_shell.cpp tests/test_lifecycle.cpp; do \
+		if [ -f "$$test_src" ]; then \
+			bin=$(HOST_BUILD)/$$(basename $$test_src .cpp)_tsan; \
+			echo "[tsan] Building & Running $$bin"; \
+			$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs_tsan/*.o $(HOST_BUILD)/yyjson_tsan.o -pthread -o $$bin || exit 1; \
+			$$bin || exit 1; \
+		fi; \
 	done
 
 test: host-test

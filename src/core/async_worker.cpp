@@ -32,20 +32,31 @@ AsyncWorker::AsyncWorker(HttpClient& http,
       thread_(&AsyncWorker::thread_loop, this) {}
 
 AsyncWorker::~AsyncWorker() {
+    shutdown();
+}
+
+void AsyncWorker::shutdown() {
+    std::thread to_join;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (shutdown_called_) {
+            return;
+        }
+        shutdown_called_ = true;
         stop_ = true;
         cancel_requested_.store(true, std::memory_order_relaxed);
+        to_join = std::move(thread_);
     }
     cv_.notify_all();
-    if (thread_.joinable()) {
-        thread_.join();
+    if (to_join.joinable()) {
+        to_join.join();
     }
 }
 
 void AsyncWorker::start_load_inventory() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (stop_) return;
         tasks_.push({Task::Kind::LoadInventory, false, {}});
     }
     cv_.notify_one();
@@ -54,6 +65,7 @@ void AsyncWorker::start_load_inventory() {
 void AsyncWorker::start_check_all(bool force_refresh) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (stop_) return;
         cancel_requested_.store(false, std::memory_order_relaxed);
         tasks_.push({Task::Kind::CheckAll, force_refresh, {}});
     }
@@ -63,8 +75,18 @@ void AsyncWorker::start_check_all(bool force_refresh) {
 void AsyncWorker::start_install_indices(std::vector<std::size_t> indices) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (stop_) return;
         cancel_requested_.store(false, std::memory_order_relaxed);
         tasks_.push({Task::Kind::InstallIndices, false, std::move(indices)});
+    }
+    cv_.notify_one();
+}
+
+void AsyncWorker::request_network_reset() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stop_) return;
+        tasks_.push({Task::Kind::ResetNetwork, false, {}});
     }
     cv_.notify_one();
 }
@@ -102,14 +124,11 @@ void AsyncWorker::thread_loop() {
         {
             std::unique_lock<std::mutex> lock(mutex_);
             cv_.wait(lock, [this] { return stop_ || !tasks_.empty(); });
-            if (stop_ && tasks_.empty()) {
+            if (stop_) {
                 return;
             }
             task = std::move(tasks_.front());
             tasks_.pop();
-        }
-        if (stop_) {
-            return;
         }
         switch (task.kind) {
         case Task::Kind::LoadInventory:
@@ -121,16 +140,21 @@ void AsyncWorker::thread_loop() {
         case Task::Kind::InstallIndices:
             handle_install_indices(task.indices);
             break;
+        case Task::Kind::ResetNetwork:
+            http_.reset_network_state();
+            {
+                WorkerEvent nev;
+                nev.kind = WorkerEvent::Kind::NetworkResetDone;
+                nev.ok = true;
+                nev.recovery_required = recovery_required_;
+                push_event(std::move(nev));
+            }
+            break;
         }
     }
 }
 
 void AsyncWorker::handle_load_inventory() {
-    TransactionInstaller installer(sdmc_root_, self_nro_rel_path_);
-    std::string rec_summary;
-    std::string rec_err;
-    (void)installer.recover_pending_transactions(rec_summary, rec_err);
-
     const std::filesystem::path cfg_path = resolve_sdmc_path("config/kaiupdater/config.json", sdmc_root_);
     const std::filesystem::path repos_path = resolve_sdmc_path("config/kaiupdater/repos.json", sdmc_root_);
     const std::filesystem::path state_path = resolve_sdmc_path("config/kaiupdater/state.json", sdmc_root_);
@@ -140,6 +164,10 @@ void AsyncWorker::handle_load_inventory() {
     (void)load_app_config_json(cfg_path, config_, err);
     (void)state_.load(state_path, err);
     (void)cache_.load(cache_path, err);
+
+    TransactionInstaller installer(sdmc_root_, self_nro_rel_path_);
+    const RecoveryOutcome rec = installer.recover_pending_transactions(&state_, &state_path);
+    recovery_required_ = rec.recovery_required || installer.has_unresolved_journal();
 
     std::vector<RepositoryEntry> entries;
     std::string repos_err;
@@ -152,6 +180,7 @@ void AsyncWorker::handle_load_inventory() {
         ev.ok = false;
         ev.text = "No config found at sdmc:/config/kaiupdater/repos.json";
         ev.rate_limit_label = format_rate_limit(cache_.rate_limit());
+        ev.recovery_required = recovery_required_;
         push_event(std::move(ev));
         return;
     }
@@ -164,6 +193,7 @@ void AsyncWorker::handle_load_inventory() {
         ev.ok = false;
         ev.text = repos_err;
         ev.rate_limit_label = format_rate_limit(cache_.rate_limit());
+        ev.recovery_required = recovery_required_;
         push_event(std::move(ev));
         return;
     }
@@ -184,9 +214,15 @@ void AsyncWorker::handle_load_inventory() {
         ManagedAppStatus st;
         st.local = item;
         st.protected_target = is_protected_path(item.entry.canonical_target_rel, self_nro_rel_path_);
+        st.unauthorized_target = !is_authorized_v1_nro_target(item.entry.canonical_target_rel, self_nro_rel_path_);
         if (item.entry.type != PackageType::Nro) {
             st.status = UpdateStatus::UnsupportedPackageType;
             st.status_detail = "ZIP package support scheduled for v0.2.0";
+        } else if (st.protected_target || st.unauthorized_target) {
+            st.status = UpdateStatus::UnauthorizedTarget;
+            st.status_detail = st.protected_target
+                ? ("Protected destination blocked: " + item.entry.canonical_target_rel)
+                : ("Destination must be under sdmc:/switch/*.nro: " + item.entry.canonical_target_rel);
         } else if (!item.installed) {
             st.status = UpdateStatus::NotInstalled;
             st.status_detail = "Not installed locally; press X to check releases";
@@ -202,6 +238,7 @@ void AsyncWorker::handle_load_inventory() {
         if (cached.has_value()) {
             ReleaseFetchResult fr;
             fr.status = ReleaseFetchStatus::NotModifiedFromCache;
+            fr.freshness = ReleaseFreshness::StaleCache;
             fr.from_cache = true;
             fr.release = cached->release;
             st = resolve_app_status(item, fr, self_nro_rel_path_);
@@ -221,7 +258,9 @@ void AsyncWorker::handle_load_inventory() {
         icons_.push_back(std::move(decoded));
     }
 
-    std::string banner = rec_summary;
+    std::string banner = rec.recovery_required
+        ? ("RECOVERY REQUIRED: " + rec.error)
+        : rec.summary;
     if (invalidated_count > 0) {
         if (!banner.empty()) banner += " | ";
         banner += std::to_string(invalidated_count) + " modified externally (re-read NACP)";
@@ -234,31 +273,63 @@ void AsyncWorker::handle_load_inventory() {
     ev.rate_limit_label = format_rate_limit(cache_.rate_limit());
     ev.apps = apps_;
     ev.icons = icons_;
+    ev.recovery_required = recovery_required_;
     push_event(std::move(ev));
 }
 
 void AsyncWorker::handle_check_all(bool force_refresh) {
     GitHubClient gh(http_);
+    const std::filesystem::path state_path = resolve_sdmc_path("config/kaiupdater/state.json", sdmc_root_);
     const std::filesystem::path cache_path = resolve_sdmc_path("config/kaiupdater/cache.json", sdmc_root_);
-    std::string rl_label;
+    std::string rl_label = format_rate_limit(cache_.rate_limit());
     std::size_t updates = 0;
     std::size_t errors = 0;
+
+    // Refresh on-disk NRO metadata & SHA-256 inventory before checking updates
+    if (!apps_.empty()) {
+        std::vector<RepositoryEntry> entries;
+        entries.reserve(apps_.size());
+        for (const auto& a : apps_) {
+            entries.push_back(a.local.entry);
+        }
+        const auto refreshed = inspect_local_inventory(entries, state_, sdmc_root_, true);
+        std::string st_err;
+        (void)state_.save(state_path, st_err);
+        for (std::size_t i = 0; i < apps_.size() && i < refreshed.size(); ++i) {
+            apps_[i].local = refreshed[i];
+        }
+    }
+
+    std::unordered_map<std::string, ReleaseFetchResult> dedup_fetches;
 
     for (std::size_t i = 0; i < apps_.size(); ++i) {
         if (cancel_requested_.load(std::memory_order_relaxed)) {
             break;
         }
         const auto& local = apps_[i].local;
-        const ReleaseFetchResult fr = gh.fetch_release(
-            local.entry, config_, cache_, now_epoch(), force_refresh, &cancel_requested_);
+        const std::string key = GitHubClient::make_cache_key(local.entry);
+        ReleaseFetchResult fr;
+        const auto found = dedup_fetches.find(key);
+        if (found != dedup_fetches.end()) {
+            fr = found->second;
+        } else {
+            fr = gh.fetch_release(
+                local.entry, config_, cache_, now_epoch(), force_refresh, &cancel_requested_);
+            dedup_fetches.emplace(key, fr);
+        }
+
         apps_[i] = resolve_app_status(local, fr, self_nro_rel_path_);
-        rl_label = format_rate_limit(fr.rate_limit);
+        if (fr.rate_limit.limit > 0 || fr.rate_limit.remaining >= 0) {
+            rl_label = format_rate_limit(fr.rate_limit);
+        }
 
         if (apps_[i].status == UpdateStatus::UpdateAvailable) {
             ++updates;
         } else if (apps_[i].status == UpdateStatus::CheckError ||
                    apps_[i].status == UpdateStatus::RateLimited ||
-                   apps_[i].status == UpdateStatus::AmbiguousAsset) {
+                   apps_[i].status == UpdateStatus::AmbiguousAsset ||
+                   apps_[i].status == UpdateStatus::MissingChecksumManifest ||
+                   apps_[i].status == UpdateStatus::UnauthorizedTarget) {
             ++errors;
         }
 
@@ -268,6 +339,7 @@ void AsyncWorker::handle_check_all(bool force_refresh) {
         ev.total_count = apps_.size();
         ev.single_app = apps_[i];
         ev.rate_limit_label = rl_label;
+        ev.recovery_required = recovery_required_;
         push_event(std::move(ev));
     }
 
@@ -278,6 +350,7 @@ void AsyncWorker::handle_check_all(bool force_refresh) {
     done.kind = WorkerEvent::Kind::CheckFinished;
     done.cancelled = cancel_requested_.load(std::memory_order_relaxed);
     done.rate_limit_label = rl_label;
+    done.recovery_required = recovery_required_;
     if (done.cancelled) {
         done.text = "Update check cancelled";
     } else {
@@ -323,12 +396,17 @@ void AsyncWorker::handle_install_indices(const std::vector<std::size_t>& indices
         const InstallResult res = installer.install_nro(
             app, gh, config_, state_, state_path, prog_cb, &cancel_requested_, now_epoch());
 
+        if (res.recovery_required) {
+            recovery_required_ = true;
+        }
+
         if (res.ok) {
             ++succeeded;
             auto refreshed = inspect_local_inventory({app.local.entry}, state_, sdmc_root_, false);
             if (!refreshed.empty()) {
                 ReleaseFetchResult fr;
                 fr.status = ReleaseFetchStatus::Ok;
+                fr.freshness = ReleaseFreshness::Fresh;
                 fr.release = app.release;
                 apps_[app_idx] = resolve_app_status(refreshed[0], fr, self_nro_rel_path_);
             }
@@ -345,9 +423,10 @@ void AsyncWorker::handle_install_indices(const std::vector<std::size_t>& indices
         item_ev.cancelled = res.cancelled;
         item_ev.text = res.error;
         item_ev.single_app = apps_[app_idx];
+        item_ev.recovery_required = recovery_required_;
         push_event(std::move(item_ev));
 
-        if (cancelled) {
+        if (cancelled || res.recovery_required) {
             break;
         }
     }
@@ -357,7 +436,10 @@ void AsyncWorker::handle_install_indices(const std::vector<std::size_t>& indices
     done.succeeded = succeeded;
     done.failed = failed;
     done.cancelled = cancelled;
-    if (cancelled) {
+    done.recovery_required = recovery_required_;
+    if (done.recovery_required) {
+        done.text = "Recovery required before further installs";
+    } else if (cancelled) {
         done.text = "Update cancelled (installed " + std::to_string(succeeded) + ")";
     } else if (failed == 0) {
         done.text = "Successfully updated " + std::to_string(succeeded) + " app(s)";

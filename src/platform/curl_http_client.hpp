@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <memory>
 #include <mutex>
 
 #include <curl/curl.h>
@@ -18,8 +19,8 @@ public:
     bool init();
     void shutdown();
 
-    /// Resets shared DNS cache after sleep/wake or network change.
-    void reset_network_state();
+    /// Replaces the shared DNS cache safely without freeing a CURLSH* held by an active handle.
+    void reset_network_state() override;
 
     HttpResponse get(const HttpRequest& req,
                      const std::atomic<bool>* cancel_flag = nullptr) override;
@@ -31,14 +32,21 @@ public:
                           HttpResponse& out_response) override;
 
 private:
-    CURLSH* create_share();
-    void apply_common_opts(CURL* curl, const HttpRequest& req, struct curl_slist*& out_headers);
+    struct ShareHolder {
+        CURLSH* handle = nullptr;
+        std::recursive_mutex lock_array[CURL_LOCK_DATA_LAST];
+        ~ShareHolder();
+    };
+
+    std::shared_ptr<ShareHolder> create_share();
+    std::shared_ptr<ShareHolder> apply_common_opts(CURL* curl,
+                                                   const HttpRequest& req,
+                                                   struct curl_slist*& out_headers);
 
     bool initialized_ = false;
     std::mutex share_mutex_;
-    CURLSH* share_ = nullptr;
+    std::shared_ptr<ShareHolder> share_;
     std::atomic<bool> fresh_connect_pending_{false};
-    std::recursive_mutex lock_array_[CURL_LOCK_DATA_LAST];
 };
 
 } // namespace kaiupdater

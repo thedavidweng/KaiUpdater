@@ -16,7 +16,9 @@ class MockWorker final : public kaiupdater::WorkerBackend {
 public:
     bool load_called = false;
     bool check_called = false;
+    bool reset_called = false;
     bool cancel_called = false;
+    bool shutdown_called = false;
     std::vector<std::size_t> installed_indices;
     std::vector<kaiupdater::WorkerEvent> queued;
 
@@ -25,7 +27,9 @@ public:
     void start_install_indices(std::vector<std::size_t> indices) override {
         installed_indices = std::move(indices);
     }
+    void request_network_reset() override { reset_called = true; }
     void request_cancel() override { cancel_called = true; }
+    void shutdown() override { shutdown_called = true; }
     void poll_events(std::vector<kaiupdater::WorkerEvent>& out_events) override {
         out_events.insert(out_events.end(),
                           std::make_move_iterator(queued.begin()),
@@ -38,7 +42,8 @@ kaiupdater::ManagedAppStatus make_item(const char* name,
                                        const char* local_ver,
                                        const char* remote_tag,
                                        kaiupdater::UpdateStatus st,
-                                       bool prot = false) {
+                                       bool prot = false,
+                                       bool verified = true) {
     kaiupdater::ManagedAppStatus m;
     m.local.entry.name = name;
     m.local.entry.repo = std::string("owner/") + name;
@@ -47,13 +52,16 @@ kaiupdater::ManagedAppStatus make_item(const char* name,
     m.local.effective_local_version = local_ver;
     m.status = st;
     m.protected_target = prot;
+    m.has_cryptographic_verification = verified;
     if (remote_tag && remote_tag[0]) {
         kaiupdater::ReleaseMetadata rel;
         rel.id = 1;
         rel.tag_name = remote_tag;
         rel.body = "Bug fixes";
         m.release = rel;
-        m.selected_asset = kaiupdater::ReleaseAsset{10, std::string(name) + ".nro", "https://ex/a.nro", 100, "", ""};
+        m.selected_asset = kaiupdater::ReleaseAsset{
+            10, std::string(name) + ".nro", "https://ex/a.nro", 100,
+            verified ? std::string(64, 'a') : std::string{}, ""};
     }
     return m;
 }
@@ -136,6 +144,52 @@ void test_controller_flow() {
     press_plus.plus_held = true;
     (void)ctrl.step(press_plus, exit_req);
     assert(exit_req);
+}
+
+void test_recovery_block_and_unverified_disclosure() {
+    MockWorker worker;
+    kaiupdater::UpdaterController ctrl(worker);
+
+    kaiupdater::WorkerEvent inv;
+    inv.kind = kaiupdater::WorkerEvent::Kind::InventoryLoaded;
+    inv.ok = true;
+    inv.recovery_required = true;
+    inv.text = "RECOVERY REQUIRED: corrupt journal";
+    inv.apps = {
+        make_item("VerifiedApp", "0.1.0", "v0.2.0", kaiupdater::UpdateStatus::UpdateAvailable, false, true),
+        make_item("UnverifiedApp", "0.1.0", "v0.2.0", kaiupdater::UpdateStatus::UpdateAvailable, false, false),
+        make_item("ChangedApp", "0.2.0", "v0.2.0", kaiupdater::UpdateStatus::AssetChanged, false, true),
+    };
+    worker.queued.push_back(inv);
+
+    bool exit_req = false;
+    assert(ctrl.step(kaiupdater::InputSnapshot{}, exit_req));
+    assert(ctrl.view().recovery_required);
+    assert(ctrl.view().modal == kaiupdater::ModalKind::Error);
+
+    // Dismiss Error modal with B
+    kaiupdater::InputSnapshot pb;
+    pb.b_held = true;
+    (void)ctrl.step(pb, exit_req);
+    assert(ctrl.view().modal == kaiupdater::ModalKind::None);
+    (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
+
+    // Pressing A or Y while recovery_required is true MUST stay blocked with Error modal
+    kaiupdater::InputSnapshot pa;
+    pa.a_held = true;
+    (void)ctrl.step(pa, exit_req);
+    assert(ctrl.view().modal == kaiupdater::ModalKind::Error);
+    assert(worker.installed_indices.empty());
+
+    (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
+    (void)ctrl.step(pb, exit_req);
+    (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
+
+    kaiupdater::InputSnapshot py;
+    py.y_held = true;
+    (void)ctrl.step(py, exit_req);
+    assert(ctrl.view().modal == kaiupdater::ModalKind::Error);
+    assert(worker.installed_indices.empty());
 }
 
 void write_le32_u(std::vector<std::uint8_t>& buf, std::size_t off, std::uint32_t v) {
@@ -267,6 +321,7 @@ void test_async_worker_end_to_end() {
 
 int main() {
     test_controller_flow();
+    test_recovery_block_and_unverified_disclosure();
     test_async_worker_end_to_end();
     return 0;
 }

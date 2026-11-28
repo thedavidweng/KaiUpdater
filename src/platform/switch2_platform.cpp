@@ -62,15 +62,15 @@ void Switch2PlatformServices::on_applet_hook(AppletHookType hook, void* param) {
     if (!self) return;
     switch (hook) {
     case AppletHookType_OnFocusState:
-        self->boundary_reset_pending_ = true;
+        self->boundary_reset_pending_.store(true, std::memory_order_release);
         break;
     case AppletHookType_OnResume:
-        self->boundary_reset_pending_ = true;
-        self->resume_pending_ = true;
+        self->boundary_reset_pending_.store(true, std::memory_order_release);
+        self->resume_pending_.store(true, std::memory_order_release);
         break;
     case AppletHookType_OnOperationMode:
-        self->boundary_reset_pending_ = true;
-        self->operation_mode_changed_pending_ = true;
+        self->boundary_reset_pending_.store(true, std::memory_order_release);
+        self->operation_mode_changed_pending_.store(true, std::memory_order_release);
         break;
     default:
         break;
@@ -299,13 +299,11 @@ InputSnapshot Switch2PlatformServices::poll_frame() {
     InputSnapshot snap;
     snap.applet_running = appletMainLoop();
 
-    if (boundary_reset_pending_) {
+    if (boundary_reset_pending_.exchange(false, std::memory_order_acq_rel)) {
         snap.boundary_reset = true;
-        boundary_reset_pending_ = false;
     }
-    if (resume_pending_) {
+    if (resume_pending_.exchange(false, std::memory_order_acq_rel)) {
         snap.network_resumed = true;
-        resume_pending_ = false;
     }
 
     const bool in_focus = (appletGetFocusState() == AppletFocusState_InFocus);
@@ -352,8 +350,7 @@ InputSnapshot Switch2PlatformServices::poll_frame() {
     if (res_event_initialized_ && R_SUCCEEDED(eventWait(&res_event_, 0))) {
         res_changed = true;
     }
-    if (operation_mode_changed_pending_) {
-        operation_mode_changed_pending_ = false;
+    if (operation_mode_changed_pending_.exchange(false, std::memory_order_acq_rel)) {
         s32 nw = 0;
         s32 nh = 0;
         if (R_SUCCEEDED(appletGetDefaultDisplayResolution(&nw, &nh)) && nw > 0 && nh > 0) {

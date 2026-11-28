@@ -48,6 +48,8 @@ public:
                                   DownloadProgressFn progress_cb,
                                   const std::atomic<bool>* cancel_flag,
                                   HttpResponse& out_response) = 0;
+
+    virtual void reset_network_state() {}
 };
 
 } // namespace kaiupdater

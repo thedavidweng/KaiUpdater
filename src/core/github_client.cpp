@@ -16,6 +16,7 @@ namespace {
 constexpr std::size_t kMaxApiBodyBytes = 2u * 1024u * 1024u;
 constexpr std::size_t kMaxNotesBytes = 32u * 1024u;
 constexpr std::size_t kMaxAssetDownloadBytes = 256u * 1024u * 1024u;
+constexpr std::uint64_t kDefaultSecondaryCooldownSec = 60;
 constexpr const char* kUserAgent = "KaiUpdater/0.1.0";
 
 bool ascii_iequals(std::string_view a, std::string_view b) {
@@ -150,7 +151,9 @@ bool parse_release_payload(std::string_view json,
     return ok;
 }
 
-RateLimitInfo parse_rate_limit(const HttpResponse& resp, const RateLimitInfo& prev) {
+RateLimitInfo parse_rate_limit(const HttpResponse& resp,
+                               const RateLimitInfo& prev,
+                               std::uint64_t now_epoch) {
     RateLimitInfo info = prev;
     std::int64_t val_i = 0;
     std::uint64_t val_u = 0;
@@ -165,8 +168,18 @@ RateLimitInfo parse_rate_limit(const HttpResponse& resp, const RateLimitInfo& pr
     }
     if (parse_u64(resp.header_value("retry-after"), val_u)) {
         info.retry_after_sec = val_u;
+        if (now_epoch > 0) {
+            info.cooldown_until_epoch = std::max(info.cooldown_until_epoch, now_epoch + val_u);
+        }
     } else {
         info.retry_after_sec = 0;
+    }
+    if (resp.status_code == 429 || (resp.status_code == 403 && info.remaining == 0)) {
+        if (info.remaining == 0 && info.reset_epoch > now_epoch) {
+            info.cooldown_until_epoch = std::max(info.cooldown_until_epoch, info.reset_epoch);
+        } else if (now_epoch > 0 && info.cooldown_until_epoch <= now_epoch) {
+            info.cooldown_until_epoch = now_epoch + kDefaultSecondaryCooldownSec;
+        }
     }
     return info;
 }
@@ -190,23 +203,10 @@ bool ReleaseCacheStore::load(const std::filesystem::path& path, std::string& out
         out_error.clear();
         return true;
     }
-    const auto sz = std::filesystem::file_size(path, ec);
-    if (ec || sz > 8u * 1024u * 1024u) {
-        out_error = "Unable to read cache.json";
+    std::string text;
+    if (!read_file_bounded(path, 8u * 1024u * 1024u, text, out_error)) {
         return false;
     }
-    std::FILE* fp = std::fopen(path.string().c_str(), "rb");
-    if (!fp) {
-        out_error = "Cannot open cache.json";
-        return false;
-    }
-    std::string text(static_cast<std::size_t>(sz), '\0');
-    if (sz > 0 && std::fread(text.data(), 1, text.size(), fp) != text.size()) {
-        std::fclose(fp);
-        out_error = "Failed reading cache.json";
-        return false;
-    }
-    std::fclose(fp);
 
     yyjson_read_err err{};
     yyjson_doc* doc = yyjson_read_opts(text.data(), text.size(), 0, nullptr, &err);
@@ -224,6 +224,7 @@ bool ReleaseCacheStore::load(const std::filesystem::path& path, std::string& out
             rate_limit_.remaining = yyjson_get_sint(v);
         }
         rate_limit_.reset_epoch = get_u64(rl, "reset_epoch");
+        rate_limit_.cooldown_until_epoch = get_u64(rl, "cooldown_until_epoch");
     }
 
     yyjson_val* entries = yyjson_is_obj(root) ? yyjson_obj_get(root, "entries") : nullptr;
@@ -265,6 +266,7 @@ bool ReleaseCacheStore::save(const std::filesystem::path& path, std::string& out
     yyjson_mut_obj_add_sint(doc, rl, "limit", rate_limit_.limit);
     yyjson_mut_obj_add_sint(doc, rl, "remaining", rate_limit_.remaining);
     yyjson_mut_obj_add_uint(doc, rl, "reset_epoch", rate_limit_.reset_epoch);
+    yyjson_mut_obj_add_uint(doc, rl, "cooldown_until_epoch", rate_limit_.cooldown_until_epoch);
 
     yyjson_mut_val* entries = yyjson_mut_obj_add_obj(doc, root, "entries");
     for (const auto& [key, ce] : entries_) {
@@ -334,6 +336,12 @@ std::string GitHubClient::make_release_url(const RepositoryEntry& entry) {
     return "https://api.github.com/repos/" + entry.repo + "/releases/latest";
 }
 
+bool GitHubClient::is_trusted_api_url(std::string_view url) {
+    constexpr std::string_view kApiPrefix = "https://api.github.com/";
+    return url.size() > kApiPrefix.size() &&
+           ascii_iequals(url.substr(0, kApiPrefix.size()), kApiPrefix);
+}
+
 ReleaseFetchResult GitHubClient::fetch_release(const RepositoryEntry& entry,
                                                const AppConfig& config,
                                                ReleaseCacheStore& cache,
@@ -345,20 +353,27 @@ ReleaseFetchResult GitHubClient::fetch_release(const RepositoryEntry& entry,
     const auto cached = cache.find(cache_key);
     const RateLimitInfo current_rl = cache.rate_limit();
 
-    if (!force_refresh && current_rl.remaining == 0 && now_epoch > 0 && now_epoch < current_rl.reset_epoch) {
+    const bool in_cooldown = now_epoch > 0 && current_rl.cooldown_until_epoch > now_epoch;
+    const bool exhausted = current_rl.remaining == 0 && now_epoch > 0 && now_epoch < current_rl.reset_epoch;
+    if (in_cooldown || (!force_refresh && exhausted)) {
         result.status = ReleaseFetchStatus::RateLimited;
         result.rate_limit = current_rl;
         if (cached.has_value()) {
             result.release = cached->release;
             result.from_cache = true;
+            result.freshness = ReleaseFreshness::StaleOnRateLimit;
         }
-        result.error = "GitHub API rate limit exhausted until reset";
+        const std::uint64_t wait_until = std::max(current_rl.cooldown_until_epoch, current_rl.reset_epoch);
+        const std::uint64_t wait_sec = wait_until > now_epoch ? (wait_until - now_epoch) : 0;
+        result.error = "GitHub API cooldown active (" + std::to_string(wait_sec) + "s remaining)";
         return result;
     }
 
     HttpRequest req;
     req.url = make_release_url(entry);
-    req.bearer_token = config.github_token;
+    if (is_trusted_api_url(req.url) && !config.github_token.empty()) {
+        req.bearer_token = config.github_token;
+    }
     req.timeout_sec = config.request_timeout_sec;
     req.max_bytes = kMaxApiBodyBytes;
     req.headers = {
@@ -383,7 +398,7 @@ ReleaseFetchResult GitHubClient::fetch_release(const RepositoryEntry& entry,
         return result;
     }
 
-    const RateLimitInfo updated_rl = parse_rate_limit(resp, current_rl);
+    const RateLimitInfo updated_rl = parse_rate_limit(resp, current_rl, now_epoch);
     cache.set_rate_limit(updated_rl);
     result.rate_limit = updated_rl;
 
@@ -405,6 +420,7 @@ ReleaseFetchResult GitHubClient::fetch_release(const RepositoryEntry& entry,
             }
             cache.upsert(updated);
             result.status = ReleaseFetchStatus::NotModifiedFromCache;
+            result.freshness = ReleaseFreshness::ValidatedNotModified;
             result.from_cache = true;
             result.release = updated.release;
             return result;
@@ -414,13 +430,18 @@ ReleaseFetchResult GitHubClient::fetch_release(const RepositoryEntry& entry,
         return result;
     }
 
-    if (resp.status_code == 429 || (resp.status_code == 403 && updated_rl.remaining == 0)) {
+    if (resp.status_code == 429 ||
+        (resp.status_code == 403 &&
+         (updated_rl.remaining == 0 || updated_rl.retry_after_sec > 0 ||
+          resp.body.find("rate limit") != std::string::npos ||
+          resp.body.find("secondary rate") != std::string::npos))) {
         result.status = ReleaseFetchStatus::RateLimited;
         if (cached.has_value()) {
             result.release = cached->release;
             result.from_cache = true;
+            result.freshness = ReleaseFreshness::StaleOnRateLimit;
         }
-        result.error = "GitHub API rate limit exceeded (HTTP " + std::to_string(resp.status_code) + ")";
+        result.error = "GitHub API rate limit / cooldown (HTTP " + std::to_string(resp.status_code) + ")";
         return result;
     }
 
@@ -447,6 +468,7 @@ ReleaseFetchResult GitHubClient::fetch_release(const RepositoryEntry& entry,
     cache.upsert(std::move(ce));
 
     result.status = ReleaseFetchStatus::Ok;
+    result.freshness = ReleaseFreshness::Fresh;
     result.from_cache = false;
     result.release = std::move(parsed);
     return result;
@@ -460,7 +482,10 @@ bool GitHubClient::download_text(const std::string& url,
                                  std::string& out_error) {
     HttpRequest req;
     req.url = url;
-    req.bearer_token = config.github_token;
+    // Never send bearer tokens to release asset CDN / third-party hosts.
+    if (is_trusted_api_url(url) && !config.github_token.empty()) {
+        req.bearer_token = config.github_token;
+    }
     req.timeout_sec = config.request_timeout_sec;
     req.max_bytes = max_bytes;
     req.headers = {
@@ -493,7 +518,10 @@ bool GitHubClient::download_asset(const std::string& url,
                                   std::string& out_error) {
     HttpRequest req;
     req.url = url;
-    req.bearer_token = config.github_token;
+    // Never attach GitHub tokens to browser_download_url / CDN destinations.
+    if (is_trusted_api_url(url) && !config.github_token.empty()) {
+        req.bearer_token = config.github_token;
+    }
     req.timeout_sec = config.download_timeout_sec;
     req.max_bytes = kMaxAssetDownloadBytes;
     req.headers = {

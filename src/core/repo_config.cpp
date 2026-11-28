@@ -167,6 +167,30 @@ bool is_protected_path(std::string_view raw_or_rel_path, std::string_view self_n
     return false;
 }
 
+bool is_authorized_v1_nro_target(std::string_view raw_or_rel_path,
+                                 std::string_view self_nro_rel_path) {
+    const auto rel_opt = normalize_sdmc_relative_path(raw_or_rel_path);
+    if (!rel_opt.has_value() || rel_opt->empty()) {
+        return false;
+    }
+    if (is_protected_path(*rel_opt, self_nro_rel_path)) {
+        return false;
+    }
+    const std::string lower = to_lower_ascii(*rel_opt);
+    constexpr std::string_view kSwitchPrefix = "switch/";
+    constexpr std::string_view kNroSuffix = ".nro";
+    if (lower.size() <= kSwitchPrefix.size() + kNroSuffix.size()) {
+        return false;
+    }
+    if (lower.compare(0, kSwitchPrefix.size(), kSwitchPrefix) != 0) {
+        return false;
+    }
+    if (lower.compare(lower.size() - kNroSuffix.size(), kNroSuffix.size(), kNroSuffix) != 0) {
+        return false;
+    }
+    return true;
+}
+
 bool parse_repos_json(std::string_view json,
                       std::vector<RepositoryEntry>& out_entries,
                       std::string& out_error) {

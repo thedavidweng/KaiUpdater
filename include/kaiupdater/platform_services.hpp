@@ -61,7 +61,10 @@ struct UiAppRow {
     UpdateStatus status = UpdateStatus::NotChecked;
     std::string status_detail;
     std::string release_notes;
+    ReleaseFreshness freshness = ReleaseFreshness::Fresh;
     bool protected_target = false;
+    bool unauthorized_target = false;
+    bool has_cryptographic_verification = false;
     bool from_cache = false;
     std::shared_ptr<const DecodedIcon> icon;
 };
@@ -99,6 +102,7 @@ struct UpdaterView {
     std::size_t progress_steps = 0;
     int notes_scroll = 0;
     bool busy = false;
+    bool recovery_required = false;
 
     bool init_error = false;
     std::string init_error_stage;
@@ -113,6 +117,7 @@ struct WorkerEvent {
         InstallProgress,
         InstallItemDone,
         BatchFinished,
+        NetworkResetDone,
     };
     Kind kind = Kind::InventoryLoaded;
     std::size_t index = 0;
@@ -128,6 +133,7 @@ struct WorkerEvent {
     ManagedAppStatus single_app;
     std::size_t succeeded = 0;
     std::size_t failed = 0;
+    bool recovery_required = false;
 };
 
 class WorkerBackend {
@@ -137,7 +143,9 @@ public:
     virtual void start_load_inventory() = 0;
     virtual void start_check_all(bool force_refresh) = 0;
     virtual void start_install_indices(std::vector<std::size_t> indices) = 0;
+    virtual void request_network_reset() = 0;
     virtual void request_cancel() = 0;
+    virtual void shutdown() = 0;
     virtual void poll_events(std::vector<WorkerEvent>& out_events) = 0;
 };
 

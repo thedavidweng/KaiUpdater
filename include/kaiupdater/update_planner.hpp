@@ -16,10 +16,13 @@ enum class UpdateStatus {
     NotChecked,
     UpToDate,
     UpdateAvailable,
+    AssetChanged,
     NotInstalled,
     LocalNewer,
     UnknownVersion,
     AmbiguousAsset,
+    MissingChecksumManifest,
+    UnauthorizedTarget,
     RateLimited,
     CheckError,
     UnsupportedPackageType,
@@ -32,8 +35,12 @@ struct ManagedAppStatus {
     std::optional<ReleaseAsset> selected_asset;
     std::optional<ReleaseAsset> checksum_asset;
     std::vector<std::string> ambiguous_candidates;
+    ReleaseFreshness freshness = ReleaseFreshness::Fresh;
     bool from_cache = false;
     bool protected_target = false;
+    bool unauthorized_target = false;
+    bool has_cryptographic_verification = false;
+    bool configured_checksum_missing = false;
     std::string status_detail;
 };
 

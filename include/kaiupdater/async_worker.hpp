@@ -32,12 +32,14 @@ public:
     void start_load_inventory() override;
     void start_check_all(bool force_refresh) override;
     void start_install_indices(std::vector<std::size_t> indices) override;
+    void request_network_reset() override;
     void request_cancel() override;
+    void shutdown() override;
     void poll_events(std::vector<WorkerEvent>& out_events) override;
 
 private:
     struct Task {
-        enum class Kind { LoadInventory, CheckAll, InstallIndices };
+        enum class Kind { LoadInventory, CheckAll, InstallIndices, ResetNetwork };
         Kind kind = Kind::LoadInventory;
         bool force_refresh = false;
         std::vector<std::size_t> indices;
@@ -61,6 +63,7 @@ private:
     std::queue<Task> tasks_;
     std::vector<WorkerEvent> events_;
     bool stop_ = false;
+    bool shutdown_called_ = false;
     std::atomic<bool> cancel_requested_{false};
     std::thread thread_;
 
@@ -68,6 +71,7 @@ private:
     AppConfig config_;
     InstallStateStore state_;
     ReleaseCacheStore cache_;
+    bool recovery_required_ = false;
     std::vector<ManagedAppStatus> apps_;
     std::vector<std::shared_ptr<const DecodedIcon>> icons_;
 };

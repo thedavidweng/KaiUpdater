@@ -12,14 +12,24 @@ permissions:
 
 jobs:
   host-tests:
-    name: Host Unit Tests
-    runs-on: ubuntu-latest
+    name: Host Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
       - name: Run deterministic host tests
         run: make host-test
+
+      - name: Run ASan, UBSan, and TSan host checks
+        run: make host-test-sanitizers
+
+      - name: Cross-check SHA-256 against Python hashlib and OpenSSL
+        run: python3 tests/verify_sha256.py
 
   switch2-release-audit:
     name: Switch 2 Release Build & Artifact Audit

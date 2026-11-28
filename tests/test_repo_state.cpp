@@ -8,6 +8,7 @@
 #include "kaiupdater/install_state.hpp"
 #include "kaiupdater/repo_config.hpp"
 #include "kaiupdater/sha256.hpp"
+#include "kaiupdater/update_planner.hpp"
 
 namespace {
 
@@ -80,12 +81,20 @@ void test_repos_and_protected_paths() {
     bad_json = R"({"apps":[{"name":"X","repo":"a/b","asset":"*.nro","target":"sdmc:/switch/../kaihen/x.nro"}]})";
     assert(!kaiupdater::parse_repos_json(bad_json, entries, err));
 
-    // Protected paths
+    // Protected paths & authorized v0.1.0 NRO destinations
     assert(kaiupdater::is_protected_path("sdmc:/kaihen/bin/hen/main"));
     assert(kaiupdater::is_protected_path("sdmc:/hbmenu.nro"));
+    assert(kaiupdater::is_protected_path("sdmc:/switch/hbmenu.nro"));
     assert(kaiupdater::is_protected_path("sdmc:/switch/KaiUpdater/KaiUpdater.nro"));
+    assert(kaiupdater::is_protected_path("sdmc:/config/kaiupdater/state.json"));
     assert(kaiupdater::is_protected_path("nand:/title/something"));
     assert(!kaiupdater::is_protected_path("sdmc:/switch/KaiLocale/KaiLocale.nro"));
+
+    assert(kaiupdater::is_authorized_v1_nro_target("sdmc:/switch/KaiLocale/KaiLocale.nro"));
+    assert(!kaiupdater::is_authorized_v1_nro_target("sdmc:/foo.nro"));
+    assert(!kaiupdater::is_authorized_v1_nro_target("sdmc:/switch/KaiUpdater/KaiUpdater.nro"));
+    assert(!kaiupdater::is_authorized_v1_nro_target("sdmc:/switch/App/not_an_nro.bin"));
+    assert(!kaiupdater::is_authorized_v1_nro_target("sdmc:/hbmenu.nro"));
 }
 
 void test_asset_matcher() {
@@ -168,11 +177,81 @@ void test_state_invalidation() {
     std::filesystem::remove_all(tmp);
 }
 
+void test_update_resolution_edge_cases() {
+    kaiupdater::RepositoryEntry entry;
+    entry.name = "EdgeApp";
+    entry.repo = "owner/edge";
+    entry.asset = "Edge*.nro";
+    entry.target = "sdmc:/switch/Edge/Edge.nro";
+    entry.canonical_target_rel = "switch/Edge/Edge.nro";
+    entry.id = entry.repo + "|" + entry.canonical_target_rel;
+
+    kaiupdater::LocalInventoryItem local;
+    local.entry = entry;
+    local.installed = true;
+    local.state_valid = true;
+    local.disk_sha256 = std::string(64, 'a');
+    local.effective_local_version = "v1.0.0";
+    local.record = kaiupdater::InstallationRecord{
+        entry.id, entry.repo, entry.canonical_target_rel, 10, "v1.0.0", 200, "Edge-v1.0.nro",
+        {entry.canonical_target_rel}, std::string(64, 'a'), 100};
+
+    kaiupdater::ReleaseFetchResult fetch;
+    fetch.status = kaiupdater::ReleaseFetchStatus::Ok;
+    kaiupdater::ReleaseMetadata rel;
+    rel.id = 10;
+    rel.tag_name = "v1.0.0";
+    rel.assets = {{201, "Edge-v1.0.nro", "https://github.com/o/r/releases/download/v1.0.0/Edge-v1.0.nro",
+                   100, std::string(64, 'b'), ""}};
+    fetch.release = rel;
+
+    // 1. Same tag/release ID with changed asset ID & digest -> AssetChanged (distinct from UpToDate)
+    const auto st_changed = kaiupdater::resolve_app_status(local, fetch);
+    assert(st_changed.status == kaiupdater::UpdateStatus::AssetChanged);
+
+    // 2. Configured sha256_asset missing from release -> MissingChecksumManifest
+    local.entry.sha256_asset = "SHA256SUMS";
+    rel.id = 11;
+    rel.tag_name = "v1.1.0";
+    fetch.release = rel;
+    const auto st_missing_sums = kaiupdater::resolve_app_status(local, fetch);
+    assert(st_missing_sums.status == kaiupdater::UpdateStatus::MissingChecksumManifest);
+    assert(st_missing_sums.configured_checksum_missing);
+
+    // 3. Unverified asset (no digest and no sha256_asset) -> disclosed & excluded from batch
+    local.entry.sha256_asset.clear();
+    rel.assets[0].sha256_digest.clear();
+    fetch.release = rel;
+    const auto st_unverified = kaiupdater::resolve_app_status(local, fetch);
+    assert(st_unverified.status == kaiupdater::UpdateStatus::UpdateAvailable);
+    assert(!st_unverified.has_cryptographic_verification);
+    assert(st_unverified.status_detail.find("UNVERIFIED") != std::string::npos);
+
+    // 4. Verified update IS eligible for batch, unverified + AssetChanged + Unauthorized are excluded
+    rel.assets[0].sha256_digest = std::string(64, 'c');
+    fetch.release = rel;
+    const auto st_verified = kaiupdater::resolve_app_status(local, fetch);
+    assert(st_verified.status == kaiupdater::UpdateStatus::UpdateAvailable);
+    assert(st_verified.has_cryptographic_verification);
+
+    kaiupdater::LocalInventoryItem unauth_local = local;
+    unauth_local.entry.target = "sdmc:/Edge.nro";
+    unauth_local.entry.canonical_target_rel = "Edge.nro";
+    const auto st_unauth = kaiupdater::resolve_app_status(unauth_local, fetch);
+    assert(st_unauth.status == kaiupdater::UpdateStatus::UnauthorizedTarget);
+
+    std::vector<kaiupdater::ManagedAppStatus> batch_inputs = {
+        st_changed, st_missing_sums, st_unverified, st_unauth, st_verified};
+    const auto batch = kaiupdater::select_batch_update_indices(batch_inputs);
+    assert(batch.size() == 1 && batch[0] == 4);
+}
+
 } // namespace
 
 int main() {
     test_repos_and_protected_paths();
     test_asset_matcher();
     test_state_invalidation();
+    test_update_resolution_edge_cases();
     return 0;
 }

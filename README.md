@@ -60,8 +60,8 @@ All KaiUpdater files on the console live under `sdmc:/config/kaiupdater/`:
 | `sdmc:/config/kaiupdater/config.json` | Optional settings (e.g., `github_token` to raise API quota from 60 to 5,000 req/hr) |
 | `sdmc:/config/kaiupdater/state.json` | `Installation Record` store (`release_id`, `release_tag`, `asset_id`, `installed_paths`, `installed_sha256`) |
 | `sdmc:/config/kaiupdater/cache.json` | Conditional request cache (`ETag`, `Last-Modified`, cached release summary, rate-limit reset) |
-| `sdmc:/config/kaiupdater/journal.json` | Active `Transaction Journal` for crash/interruption rollback on next startup |
-| `sdmc:/config/kaiupdater/tmp/` | Isolated `Staging Area` and transient backups (`*.bak`) |
+| `sdmc:/config/kaiupdater/tmp/journal.json` | Active `Transaction Journal` (`schema_version = 2`) for write-ahead crash recovery on startup |
+| `sdmc:/config/kaiupdater/tmp/` | Isolated `Staging Area`, transient backups (`*.bak`), and transaction journal |
 
 ### `repos.json` Schema (`v0.1.0`)
 
@@ -105,16 +105,16 @@ All KaiUpdater files on the console live under `sdmc:/config/kaiupdater/`:
    - Inspects `NRO0` -> `ASET` -> `NACP` `display_version` (`0x3060`) and `MOD0`/`OUN0` platform metadata (`Switch2` vs `Switch1`/unknown).
    - Cross-checks on-disk file SHA-256 against `state.json`; if modified externally, the stale `Installation Record` is invalidated and `NACP` version takes precedence.
 2. **Explicit Version & Asset Semantics**:
-   - Compares normalized SemVer (`v` prefix and known platform suffixes stripped only for ordering).
-   - Never silently picks among multiple matching assets (`AmbiguousAsset`), never silently downgrades when local > remote (`LocalNewer`), and marks unparseable tags (`UnknownVersion`) for explicit user confirmation rather than guessing.
+   - Compares normalized SemVer (`v` prefix and known platform suffixes stripped only for ordering) plus release/asset ID and digest change detection (`AssetChanged`).
+   - Never silently picks among multiple matching assets (`AmbiguousAsset`), never silently ignores a missing configured `sha256_asset` (`MissingChecksumManifest`), never silently downgrades (`LocalNewer`), and excludes unverified assets from unattended batch updates (`Y`).
 3. **Verified Network & Checksums**:
-   - Enforces HTTPS TLS verification (`CURLOPT_SSL_VERIFYPEER=1`, `CURLOPT_SSL_VERIFYHOST=2`), bounded request sizes, streaming file downloads, user cancellation, `ETag`/`If-None-Match` conditional requests, and `X-RateLimit-*` handling.
-   - Verifies SHA-256 against GitHub API `asset.digest` (`sha256:...`) when present and/or configured `sha256_asset` checksum manifests (`SHA256SUMS`).
-4. **Recoverable File Transactions**:
-   - Downloads to `tmp/` -> verifies size, SHA-256, and valid `NRO0`/`ASET` structure -> backs up existing target -> writes `journal.json` -> swaps staged file into `target` -> deletes backup & clears journal.
-   - Startup recovery inspects `journal.json` and restores or cleans up incomplete transactions.
+   - Enforces HTTPS TLS verification (`CURLOPT_SSL_VERIFYPEER=1`, `CURLOPT_SSL_VERIFYHOST=2`), `CURLOPT_UNRESTRICTED_AUTH=0`, bounded request sizes, streaming downloads, cancellation, `ETag`/`If-None-Match`, and `Retry-After` / secondary rate-limit cooldowns.
+   - Verifies SHA-256 against GitHub API `asset.digest` (`sha256:...`) and/or `sha256_asset` checksum manifests (`SHA256SUMS`).
+4. **Recoverable Write-Ahead File Transactions**:
+   - Checks SD free storage -> downloads to `tmp/` -> verifies size, SHA-256, and Switch 2 `NRO0`/`MOD0`/`OUN0`/`ASET` -> revalidates target hash -> writes `Prepared` journal -> backs up existing `.nro` -> writes `Promoting` journal -> swaps staged file (`fsdev_rename`-safe `.prev` preservation) -> writes `Promoted` journal -> commits `state.json` -> writes `Committed` journal -> removes backup & journal.
+   - Startup recovery inspects `tmp/journal.json` idempotently, preserves corrupt/unsupported journals for inspection, and blocks new writes while unresolved (`recovery_required`). Process-crash recovery is distinct from hardware power-loss durability on FAT32/exFAT (`sdmc:`), which is not claimed without device evidence.
 5. **Non-Modification Boundaries**:
-   - Refuses writes to `sdmc:/kaihen/`, shared libraries, system partitions, `sdmc:/hbmenu.nro`, or the running `KaiUpdater.nro` binary (self-update remains disabled until `v1.0.0` hardware validation).
+   - Restricts `v0.1.0` single-NRO writes to normalized `sdmc:/switch/*.nro` paths (`UnauthorizedTarget`), and refuses writes to `sdmc:/kaihen/`, shared libraries, system partitions, `sdmc:/hbmenu.nro`, or the running `KaiUpdater.nro` binary (self-update remains disabled until `v1.0.0` hardware validation).
 
 ---
 
@@ -146,6 +146,9 @@ All KaiUpdater files on the console live under `sdmc:/config/kaiupdater/`:
 ```sh
 # Deterministic host unit tests (macOS or Linux, C++20, no Docker required)
 make host-test
+
+# Host sanitizer suite (ASan/UBSan + ThreadSanitizer) & SHA-256 OpenSSL/hashlib parity check
+make host-test-sanitizers && python3 tests/verify_sha256.py
 
 # Reproducible Switch 2 Release NRO + artifact audit in pinned Docker container
 make docker-build
