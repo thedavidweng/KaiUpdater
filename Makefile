@@ -65,6 +65,8 @@ host-test: nro-inspect
 		$$bin || exit 1; \
 	done
 	python3 tests/test_nro_inspect.py $(HOST_BUILD)/nro-inspect
+	python3 -m tools.catalog.schema_validator --check-repo-files
+	python3 -m unittest discover -s tests -p 'test_catalog_*.py'
 
 host-test-sanitizers:
 	@mkdir -p $(HOST_BUILD)/objs_asan $(HOST_BUILD)/objs_tsan
