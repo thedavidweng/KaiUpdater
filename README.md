@@ -4,7 +4,9 @@
 
 # KaiUpdater
 
-KaiUpdater is a native homebrew update manager for Switch 2 consoles running kaiHEN. It reads the apps you list in one JSON file, checks their GitHub Releases, and installs verified `.nro` updates from a controller-first screen styled after Horizon System Settings.
+KaiUpdater is a native homebrew update manager for Switch 2 consoles running kaiHEN. The v0.1.0 foundation reads apps from a JSON file, checks GitHub Releases, and installs `.nro` updates from a controller-first screen styled after Horizon System Settings. Its NRO/NACP parser, GitHub client, recoverable transaction installer, and UI are built and host-tested.
+
+The C1-C12 roadmap evolves it into a zero-setup catalog-first homebrew update manager and NRO installer. Planned work includes an embedded and refreshed static catalog, five-level local discovery, fork-safe source confirmation, Add App, Single-NRO ZIP support, and read-only kaiHEN diagnostics. See [catalog governance](docs/catalog-governance.md) for the specification.
 
 The project is still experimental. The core logic is covered by host tests and the Switch 2 NRO builds in a pinned container, but it has **not been tested on physical Switch 2 hardware yet** (see [`docs/device-acceptance.md`](docs/device-acceptance.md)). KaiUpdater only writes the `.nro` files you configure, never touches kaiHEN, `hbmenu`, or system files, and does not update itself.
 
@@ -19,7 +21,7 @@ Screenshots are rendered on a Mac by the app's own Framebuffer renderer and cont
 ## Features
 
 - **Single `hbmenu` entry:** Installs as one standalone Switch 2 NRO (`switch/KaiUpdater/KaiUpdater.nro`).
-- **Straight from GitHub Releases:** No central index or package format. Each app is a `repo`, an `asset` name or glob, and a `target` path.
+- **Current GitHub Releases configuration:** Each app is a `repo`, an `asset` name or glob, and a `target` path. The catalog is planned.
 - **Local version detection:** Reads the installed version from each `.nro`'s `NACP` and checks Switch 2 `OUN0` metadata. Files changed outside KaiUpdater are detected by SHA-256 and re-read.
 - **Verified downloads:** TLS certificate verification is always on. Assets are checked against GitHub's SHA-256 `digest` and an optional `SHA256SUMS` manifest before install.
 - **Recoverable installs:** Downloads are staged, validated, backed up, and swapped under a write-ahead journal. An interrupted install is rolled back on the next launch.

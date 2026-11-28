@@ -1,4 +1,4 @@
-# KaiUpdater — Configuration Reference
+# KaiUpdater Configuration Reference
 
 This document lists every `repos.json` field and the files KaiUpdater keeps on the SD card, as referenced from [`README.md`](../README.md).
 
@@ -42,10 +42,10 @@ All KaiUpdater files on the console live under `sdmc:/config/kaiupdater/`:
 | `name` | Yes | Display name shown in the app list. |
 | `repo` | Yes | GitHub repository in `owner/repo` format. |
 | `asset` | Yes | Exact asset filename or glob (`*`, `?`), matched case-sensitively against release assets. |
-| `type` | No | `nro` (default in `v0.1.0`) or `zip` (planned for `v0.2.0`). |
+| `type` | No | `nro` (default in `v0.1.0`) or `zip` (planned in C9). |
 | `target` | When `type=nro` | Destination `.nro` path under `sdmc:/switch/`. |
-| `extract_to` | When `type=zip` (`v0.2.0`) | Authorized root directory for validated ZIP extraction. |
-| `version_nro` | When `type=zip` (`v0.2.0`) | `.nro` path used to read the installed `NACP` version. |
+| `extract_to` | Legacy ZIP configuration | Not supported for installation in v0.1.0; C9 uses the reviewed Single-NRO ZIP contract. |
+| `version_nro` | Legacy ZIP configuration | Not supported for installation in v0.1.0. |
 | `prerelease` | No | `true` to consider non-draft prereleases via `/releases`; default `false` (`/releases/latest`). |
 | `sha256_asset` | No | Checksum manifest asset name (for example `SHA256SUMS`), used alongside GitHub's asset `digest`. If set but missing from a release, the update is refused. |
 
@@ -73,3 +73,7 @@ The token is only sent to `https://api.github.com/`. Use a fine-grained token wi
 | **Missing Checksum** | `sha256_asset` is configured but the release does not include it. |
 | **Blocked Target** | `target` is a protected path or outside `sdmc:/switch/*.nro`. |
 | **Rate Limited** / **Check Error** | GitHub refused or failed the request. Cached data is shown when available. |
+
+## Planned catalog storage and migration (C6-C8)
+
+The target design separates user Source Bindings, custom repository definitions, cached catalog snapshot, HTTP conditional cache, and `state.json` installation records. Exact new filenames are to be defined during implementation. The normalized SD-relative `canonical_target_rel` replaces the legacy `"<repo>|<canonical_target>"` key; loading legacy `repos.json` and `state.json` must migrate all information losslessly. Repository and package identities remain mutable attributes so changing forks does not orphan an installation. See [catalog governance](catalog-governance.md).

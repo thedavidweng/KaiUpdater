@@ -1,4 +1,4 @@
-# KaiUpdater — Compatibility, Behavior & Technical Notes
+# KaiUpdater: Compatibility, Behavior & Technical Notes
 
 This document holds the verification status, architecture, update safety guarantees, platform notes, build artifact details, and risk disclosures referenced from [`README.md`](../README.md). Field-by-field configuration lives in [`docs/configuration.md`](configuration.md).
 
@@ -9,9 +9,11 @@ This document holds the verification status, architecture, update safety guarant
 | **Portable Core & UI State (`make host-test`, `make host-test-sanitizers`, `tests/verify_sha256.py`)** | **Verified on host (Linux & macOS)** | C++20 suites (`test_core_foundation`, `test_repo_state`, `test_github_client`, `test_installer`, `test_updater_shell`, `test_lifecycle`, `test_smoke`), ASan/UBSan/TSan runs, and Python `hashlib`/OpenSSL SHA-256 parity |
 | **Switch 2 Cross-Build (`make docker-build`)** | **Verified in container** | Pinned `devkita64:20260219` + `libounce 20261127-1`; `audit-artifacts.sh` verified `OUN0 (platform=2, ver=1)`, `NACP`, `.debug_info`/`.symtab`, zero Switch 1/`OunceVK` linkage, and TLS policy |
 | **Horizon-styled UI screenshots** | **Rendered on host** | README screenshots come from the real `FramebufferRenderer` and `UpdaterController` compiled on macOS with sample data and the bundled Noto Sans font; on-console appearance with `pl:u` shared fonts is part of `Gate G1` |
-| **Physical Switch 2 Hardware (`Gate G1 / G2`)** | **Not yet tested** | Tracked in Issue `#7` ([`docs/device-acceptance.md`](device-acceptance.md)); cross-compilation does **not** prove runtime compatibility |
+| **Physical Switch 2 Hardware (`Gate G1 / G2`)** | **Not yet tested** | Tracked in Issue `#12` ([`docs/device-acceptance.md`](device-acceptance.md)); cross-compilation does **not** prove runtime compatibility |
 
 ## Architecture
+
+The diagram describes the v0.1.0 foundation. C1-C12 specify the planned static CI catalog, local discovery, single shared NRO inspection CLI, and read-only kaiHEN diagnostics; see [catalog governance](catalog-governance.md).
 
 ```
 +-------------------------------------------------------------------+
@@ -60,7 +62,9 @@ Key decisions are recorded in [`docs/adr/`](adr/):
    - Checks SD free space -> downloads to `tmp/` -> verifies size, SHA-256, and Switch 2 `NRO0`/`MOD0`/`OUN0`/`ASET` -> revalidates the target hash -> writes `Prepared` journal -> backs up the existing `.nro` -> writes `Promoting` journal -> swaps the staged file (`fsdev_rename`-safe `.prev` preservation) -> writes `Promoted` journal -> commits `state.json` -> writes `Committed` journal -> removes backup and journal. Cleanup failure keeps the `Committed` journal.
    - Startup recovery reconciles `journal.json` and `state.json` with their `.prev` and `.tmp` sidecars before deciding the store is clean. The commit point is the rename onto the primary name. Corrupt journals, unreadable `state.json`, and targets matching neither hash are preserved, and `recovery_required` blocks new writes and inventory invalidation. Process-crash recovery is distinct from hardware power-loss durability on FAT32/exFAT (`sdmc:`), which is not claimed without device evidence.
 5. **Non-modification boundaries**:
-   - Restricts `v0.1.0` single-NRO writes to normalized `sdmc:/switch/*.nro` paths (`UnauthorizedTarget`) and refuses writes to `sdmc:/kaihen/`, shared libraries, system partitions, `sdmc:/hbmenu.nro`, or the running `KaiUpdater.nro` (self-update stays disabled until `v1.0.0` hardware validation).
+   - Restricts `v0.1.0` single-NRO writes to normalized `sdmc:/switch/*.nro` paths (`UnauthorizedTarget`) and refuses writes to `sdmc:/kaihen/`, shared libraries, system partitions, `sdmc:/hbmenu.nro`, or the running `KaiUpdater.nro` (self-update is deferred post-v1 pending hardware validation).
+
+Planned C6 uses the final HTTPS `Date` on 200 or 304 as the Server Clock and requires both catalog and package verification age to be at most 72 hours for automatic batch updates. Unavailable freshness disables automatic batch updates. HTTPS and artifact hashes do not independently protect against compromise of the catalog publisher's repository or Pages site. C9 permits only validated Single-NRO ZIP transactions; Managed-Resource ZIP is deferred post-v1. C10 plans read-only `libkaihen` protocol v7 and v13+ status and `sdmc:/kaihen/system.json` inspection.
 
 ## Audited Platform & Filesystem Semantics
 
@@ -77,18 +81,24 @@ Key decisions are recorded in [`docs/adr/`](adr/):
 ## Milestones
 
 - **`v0.1.0`**: Pinned `[ounce]` toolchain, portable core, `NRO0`/`OUN0`/`NACP` parser, `repos.json`/`config.json`/`state.json`, GitHub Releases client with ETag and rate-limit awareness, verified downloads, recoverable single-NRO and batch updates, Horizon-styled controller UI, and reproducible release packaging.
-- **`v0.2.0`**: Secure `libarchive` ZIP package installation (explicit path allowlist, traversal/symlink rejection), file ownership manifests, user-data preservation, on-device repository management (`swkbd`), and installed-application binding.
-- **`v1.0.0`**: Hardware-verified self-update, release channels, version pinning, recovery hardening, complete documentation, and physical Switch 2 acceptance sign-off.
+- **C1 (#13):** Architecture and ADR migration.
+- **C2 (#14), C3 (#15):** Catalog schema, registry and eligibility; shared NRO parser and host CLI.
+- **C4 (#16), C5 (#17), C6 (#18):** Reviewed source discovery, incremental catalog publication, embedded snapshot and freshness.
+- **C7 (#10), C8 (#19):** Local discovery, bindings and Add App; extended version ordering and explicit reinstall.
+- **C9 (#8), C10 (#20):** Single-NRO ZIP and binary-size audit; read-only kaiHEN diagnostics.
+- **C11 (#9):** Managed-Resource ZIP, deferred post-v1.
+- **C12 (#12, consolidating #7):** Custom source UX, Release Notes, polish, and physical Gates G1/G2.
+- **Self-update (#11):** Deferred post-v1 pending physical hardware verification.
 
 ## Release Artifacts
 
 Running `make host-test`, `make docker-build`, and `make release` produces:
 
-- `dist/release/KaiUpdater.nro` — Stripped Switch 2 NRO (`OUN0 platform=2`).
-- `dist/release/KaiUpdater-v<version>-sd.zip` — Canonical SD archive (`switch/KaiUpdater/KaiUpdater.nro`).
-- `dist/release/BUILDINFO.json` — Sanitized build provenance.
-- `dist/release/SHA256SUMS` — Release SHA-256 checksums.
-- `dist/debug/KaiUpdater-v<version>.elf` — Unstripped ELF debug symbols retained separately.
+- `dist/release/KaiUpdater.nro`: Stripped Switch 2 NRO (`OUN0 platform=2`).
+- `dist/release/KaiUpdater-v<version>-sd.zip`: Canonical SD archive (`switch/KaiUpdater/KaiUpdater.nro`).
+- `dist/release/BUILDINFO.json`: Sanitized build provenance.
+- `dist/release/SHA256SUMS`: Release SHA-256 checksums.
+- `dist/debug/KaiUpdater-v<version>.elf`: Unstripped ELF debug symbols retained separately.
 
 Pinned dependencies and upstream revisions are recorded in [`UPSTREAM.json`](../UPSTREAM.json). Portlib and font licenses are listed in [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
 

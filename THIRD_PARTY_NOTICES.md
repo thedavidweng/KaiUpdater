@@ -29,6 +29,10 @@ from GPL-licensed repositories:
 - **`fortheusers/hb-appstore`** (`61d7ccb679b2d2ad97a604e10f70f553a757fb36`, GPL-3.0)
 - **`HamletDuFromage/aio-switch-updater`** (`3d38eaa8c60dbcd123838ef7d1e63a996a05a9a6`, GPL-3.0)
   - Role: Reference for package ownership, queue teardown ordering, and save/config preservation pitfalls.
+- **`ouncebrew/hblist`** (Unlicense): Switch 2 homebrew discovery reference.
+- **`Malev0/seedsow-fs-kaihen`** (no repository license identified): historical kaiHEN SD layout reference.
+- **`ImranR98/Obtainium`** (GPL-3.0): custom source update UX reference.
+- **`Homebrew/homebrew-cask`** (BSD-2-Clause): reviewed package registry governance reference.
 
 ---
 
@@ -40,7 +44,10 @@ from GPL-licensed repositories:
   under the MIT License ([`LICENSES/mimalloc-MIT.txt`](LICENSES/mimalloc-MIT.txt)).
 - **`libkaihen` (`20261127.1-1`)**: Licensed under the ISC License
   ([`LICENSES/kaihen-ISC.txt`](LICENSES/kaihen-ISC.txt); installed in the
-  toolchain container for SDK parity, not linked by `KaiUpdater.nro`).
+  toolchain container for SDK parity, not linked by `KaiUpdater.nro`; C10 plans read-only status linkage).
+
+`switch-libarchive` (`3.7.2-7`, BSD-2-Clause) is installed but not linked.
+C9 will evaluate it for Single-NRO ZIP extraction and measure the static-link size.
 
 ---
 

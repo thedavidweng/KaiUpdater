@@ -40,7 +40,7 @@
       "license": ["ISC"],
       "installed": true,
       "linked": false,
-      "notes": "Installed in toolchain for SDK parity; KaiUpdater uses standard libounce services (socket, nifm, ssl via libcurl, pl, set/setsys, pad, applet)."
+      "notes": "Installed for SDK parity, not linked; C10 plans read-only runtime status linkage."
     },
     "ouncevk": {
       "repo": "ounce",
@@ -95,7 +95,7 @@
       "version": "3.7.2-7",
       "license": ["BSD-2-Clause"],
       "linked": false,
-      "notes": "Pre-installed in base container; deferred until v0.2.0 secure ZIP package support."
+      "notes": "Pre-installed, not linked; C9 will evaluate secure single-NRO ZIP support and static-link size."
     }
   },
   "vendored_libraries": {
@@ -133,6 +133,38 @@
     }
   },
   "upstream_references": [
+    {
+      "name": "ouncebrew/hblist",
+      "url": "https://github.com/ouncebrew/hblist",
+      "commit": "ce1303fcc124b49058d502876d1fecf6ff8c9aa4",
+      "license": "Unlicense",
+      "code_copied": false,
+      "role": "Switch 2 homebrew source discovery reference"
+    },
+    {
+      "name": "Malev0/seedsow-fs-kaihen",
+      "url": "https://github.com/Malev0/seedsow-fs-kaihen",
+      "commit": "56583d34666222430ebbcc417beb2a901c5b21e5",
+      "license": "No repository license identified",
+      "code_copied": false,
+      "role": "Historical kaiHEN SD layout reference"
+    },
+    {
+      "name": "ImranR98/Obtainium",
+      "url": "https://github.com/ImranR98/Obtainium",
+      "commit": "c570dccb097e7d5593234c369a359b730a128d5a",
+      "license": "GPL-3.0",
+      "code_copied": false,
+      "role": "Custom source update UX reference"
+    },
+    {
+      "name": "Homebrew/homebrew-cask",
+      "url": "https://github.com/Homebrew/homebrew-cask",
+      "commit": "f537d002c46d12ce58bf1c8fcb26bab92ca91ca9",
+      "license": "BSD-2-Clause",
+      "code_copied": false,
+      "role": "Reviewed package registry governance reference"
+    },
     {
       "name": "ouncebrew/ounce-devkit",
       "url": "https://github.com/ouncebrew/ounce-devkit",
