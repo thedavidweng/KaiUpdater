@@ -162,12 +162,16 @@ void AsyncWorker::handle_load_inventory() {
 
     std::string err;
     (void)load_app_config_json(cfg_path, config_, err);
-    (void)state_.load(state_path, err);
+    std::string state_err;
+    const bool state_loaded = state_.load(state_path, state_err);
     (void)cache_.load(cache_path, err);
+    if (!state_loaded) {
+        recovery_required_ = true;
+    }
 
     TransactionInstaller installer(sdmc_root_, self_nro_rel_path_);
     const RecoveryOutcome rec = installer.recover_pending_transactions(&state_, &state_path);
-    recovery_required_ = rec.recovery_required || installer.has_unresolved_journal();
+    recovery_required_ = recovery_required_ || rec.recovery_required || installer.has_unresolved_journal();
 
     std::vector<RepositoryEntry> entries;
     std::string repos_err;
@@ -179,6 +183,9 @@ void AsyncWorker::handle_load_inventory() {
         ev.kind = WorkerEvent::Kind::InventoryLoaded;
         ev.ok = false;
         ev.text = "No config found at sdmc:/config/kaiupdater/repos.json";
+        if (!state_loaded) {
+            ev.text += " | " + state_err;
+        }
         ev.rate_limit_label = format_rate_limit(cache_.rate_limit());
         ev.recovery_required = recovery_required_;
         push_event(std::move(ev));
@@ -192,14 +199,22 @@ void AsyncWorker::handle_load_inventory() {
         ev.kind = WorkerEvent::Kind::InventoryLoaded;
         ev.ok = false;
         ev.text = repos_err;
+        if (!state_loaded) {
+            ev.text += " | " + state_err;
+        }
         ev.rate_limit_label = format_rate_limit(cache_.rate_limit());
         ev.recovery_required = recovery_required_;
         push_event(std::move(ev));
         return;
     }
 
-    const auto inv = inspect_local_inventory(entries, state_, sdmc_root_, true);
-    (void)state_.save(state_path, err);
+    // Recovery-required mode must not drop installation records or rewrite state.json.
+    const bool persist_inventory = state_loaded && !recovery_required_;
+    const auto inv = inspect_local_inventory(entries, state_, sdmc_root_, persist_inventory);
+    std::string save_err;
+    if (persist_inventory && !state_.save(state_path, save_err)) {
+        recovery_required_ = true;
+    }
 
     apps_.clear();
     icons_.clear();
@@ -258,9 +273,18 @@ void AsyncWorker::handle_load_inventory() {
         icons_.push_back(std::move(decoded));
     }
 
-    std::string banner = rec.recovery_required
-        ? ("RECOVERY REQUIRED: " + rec.error)
-        : rec.summary;
+    std::string banner;
+    if (!state_loaded) {
+        banner = "RECOVERY REQUIRED: " + state_err;
+    } else if (recovery_required_) {
+        banner = "RECOVERY REQUIRED: " + (rec.error.empty() ? state_err : rec.error);
+    } else {
+        banner = rec.summary;
+    }
+    if (!save_err.empty()) {
+        if (!banner.empty()) banner += " | ";
+        banner += "state save failed: " + save_err;
+    }
     if (invalidated_count > 0) {
         if (!banner.empty()) banner += " | ";
         banner += std::to_string(invalidated_count) + " modified externally (re-read NACP)";
@@ -282,6 +306,7 @@ void AsyncWorker::handle_check_all(bool force_refresh) {
     const std::filesystem::path state_path = resolve_sdmc_path("config/kaiupdater/state.json", sdmc_root_);
     const std::filesystem::path cache_path = resolve_sdmc_path("config/kaiupdater/cache.json", sdmc_root_);
     std::string rl_label = format_rate_limit(cache_.rate_limit());
+    std::string state_save_err;
     std::size_t updates = 0;
     std::size_t errors = 0;
 
@@ -292,9 +317,11 @@ void AsyncWorker::handle_check_all(bool force_refresh) {
         for (const auto& a : apps_) {
             entries.push_back(a.local.entry);
         }
-        const auto refreshed = inspect_local_inventory(entries, state_, sdmc_root_, true);
-        std::string st_err;
-        (void)state_.save(state_path, st_err);
+        const bool persist_inventory = !recovery_required_;
+        const auto refreshed = inspect_local_inventory(entries, state_, sdmc_root_, persist_inventory);
+        if (persist_inventory && !state_.save(state_path, state_save_err)) {
+            recovery_required_ = true;
+        }
         for (std::size_t i = 0; i < apps_.size() && i < refreshed.size(); ++i) {
             apps_[i].local = refreshed[i];
         }
@@ -344,7 +371,7 @@ void AsyncWorker::handle_check_all(bool force_refresh) {
     }
 
     std::string cache_err;
-    (void)cache_.save(cache_path, cache_err);
+    const bool cache_saved = cache_.save(cache_path, cache_err);
 
     WorkerEvent done;
     done.kind = WorkerEvent::Kind::CheckFinished;
@@ -357,6 +384,12 @@ void AsyncWorker::handle_check_all(bool force_refresh) {
         done.text = "Checked " + std::to_string(apps_.size()) + " apps: " +
                     std::to_string(updates) + " update(s)" +
                     (errors > 0 ? (", " + std::to_string(errors) + " issue(s)") : "");
+    }
+    if (!state_save_err.empty()) {
+        done.text += " | state save failed: " + state_save_err;
+    }
+    if (!cache_saved) {
+        done.text += " | cache save failed: " + cache_err;
     }
     push_event(std::move(done));
 }

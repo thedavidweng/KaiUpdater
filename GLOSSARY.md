@@ -10,7 +10,7 @@ Canonical terms used across specifications, ADRs, issues, code, and tests. Do no
 - **Installation Record**: A persisted entry in `sdmc:/config/kaiupdater/state.json` keyed by repository + target path, recording `release_id`, `release_tag`, `asset_id`, `asset_name`, `installed_paths`, `installed_sha256`, and `installed_at`.
 - **External Modification**: Condition where the on-disk SHA-256 of an installed file differs from its `Installation Record`, invalidating the cached `release_tag` so `NACP` version detection takes precedence.
 - **Staging Area**: Isolated temporary directory (`sdmc:/config/kaiupdater/tmp/`) where downloads and checksum verification complete before touching any destination file.
-- **Transaction Journal**: Persisted recovery file (`sdmc:/config/kaiupdater/journal.json`) recording the in-flight operation (`staged`, `backed_up`, `committed`), target path, staging path, backup path, and expected SHA-256.
+- **Transaction Journal**: Persisted recovery file (`sdmc:/config/kaiupdater/journal.json`, `schema_version = 2`) recording the in-flight phase (`prepared`, `promoting`, `promoted`, `committed`), transaction id, target path, exact staging and backup paths, and expected SHA-256. A crashed replace may also leave `journal.json.prev` (last committed bytes) and `journal.json.tmp` (uncommitted replacement). The same sidecar rule applies to `state.json`.
 - **Update Status**: Resolved state of a Repository Entry:
   - `NotChecked` — no release check performed yet
   - `UpToDate` — installed version matches selected release

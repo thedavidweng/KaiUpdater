@@ -10,8 +10,44 @@
 namespace kaiupdater {
 
 /// Fault-injection hook for testing persistence/swap failure boundaries cleanly.
-/// Returning false simulates an I/O or rename failure at `stage`.
+/// Returning false simulates an I/O or rename failure at `stage` and rolls back.
 using FsFaultHook = std::function<bool(std::string_view stage)>;
+
+/// Exit status used when a host crash-recovery test terminates inside a replace.
+inline constexpr int kProcessCrashExitCode = 86;
+
+/// Result of reconciling `path`, `path.prev`, and `path.tmp`.
+/// The commit point is a completed rename of `.tmp` onto `path`.
+enum class MetadataPresence {
+    Absent,
+    Ready,
+    Unresolved,
+};
+
+struct MetadataReconcileResult {
+    MetadataPresence presence = MetadataPresence::Absent;
+    std::string error;
+};
+
+/// Restores a missing primary from `.prev` and drops an uncommitted `.tmp`
+/// once a committed primary is present. A lone `.tmp` is left in place.
+MetadataReconcileResult reconcile_metadata_file(const std::filesystem::path& path);
+
+bool metadata_sidecar_exists(const std::filesystem::path& path);
+bool discard_metadata_predecessor(const std::filesystem::path& path, std::string& out_error);
+
+/// Host-test seam. Forces the non-overwriting replace sequence
+/// (rename destination to `.prev`, then rename `.tmp` into place).
+void set_force_fat_style_replace(bool enabled);
+bool force_fat_style_replace();
+
+/// Host-test seam. `_exit(kProcessCrashExitCode)` at the matching stage
+/// without rollback. `occurrence` counts matches of `stage` whose path
+/// contains `path_filter` (empty filter matches every path).
+void set_process_crash_stage(std::string_view stage,
+                             int occurrence = 1,
+                             std::string_view path_filter = {});
+void crash_process_if_stage(std::string_view stage, const std::filesystem::path& path);
 
 bool read_file_bounded(const std::filesystem::path& path,
                        std::size_t max_bytes,

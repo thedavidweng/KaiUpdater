@@ -1,7 +1,9 @@
 #include "kaiupdater/installer.hpp"
 
 #include <cctype>
+#include <cstdlib>
 #include <cstdio>
+#include <unistd.h>
 
 #include "kaiupdater/nro_parser.hpp"
 #include "kaiupdater/sha256.hpp"
@@ -56,16 +58,22 @@ bool is_valid_tx_id(std::string_view id) {
     return true;
 }
 
-bool is_valid_tmp_rel_path(std::string_view raw) {
-    if (raw.empty()) {
+bool journal_paths_match_tx(const TransactionJournal& j, std::string& out_error) {
+    if (j.staged_rel != transaction_stage_rel(j.tx_id)) {
+        out_error = "Journal staged_rel does not match tx_id";
         return false;
     }
-    const auto norm = normalize_sdmc_relative_path(raw);
-    if (!norm.has_value()) {
+    const std::string expect_backup = transaction_backup_rel(j.tx_id);
+    if (j.original_existed) {
+        if (j.backup_rel != expect_backup) {
+            out_error = "Journal backup_rel does not match tx_id";
+            return false;
+        }
+    } else if (!j.backup_rel.empty() && j.backup_rel != expect_backup) {
+        out_error = "Journal backup_rel does not match tx_id";
         return false;
     }
-    constexpr std::string_view kPrefix = "config/kaiupdater/tmp/";
-    return norm->size() > kPrefix.size() && norm->compare(0, kPrefix.size(), kPrefix) == 0;
+    return true;
 }
 
 bool write_journal(const std::filesystem::path& jpath,
@@ -187,12 +195,7 @@ bool read_journal_strict(const std::filesystem::path& jpath,
         out_error = "Journal target_rel is unauthorized or protected: " + out.target_rel;
         return false;
     }
-    if (!is_valid_tmp_rel_path(out.staged_rel)) {
-        out_error = "Journal staged_rel escapes staging directory";
-        return false;
-    }
-    if (out.original_existed && !is_valid_tmp_rel_path(out.backup_rel)) {
-        out_error = "Journal backup_rel escapes staging directory";
+    if (!journal_paths_match_tx(out, out_error)) {
         return false;
     }
     if (!normalize_sha256_hex(out.staged_sha256).has_value()) {
@@ -223,6 +226,12 @@ bool persist_state_record(const TransactionJournal& j,
     if (!state || !state_path) {
         return true;
     }
+    InstallStateStore disk;
+    if (!disk.load(*state_path, out_error)) {
+        out_error = "Refusing to overwrite unreadable state.json: " + out_error;
+        return false;
+    }
+    state->merge_missing_from(disk);
     InstallationRecord rec;
     rec.repo_id = j.repo_id;
     rec.repo = j.repo;
@@ -275,6 +284,29 @@ bool validate_expected_local_before_backup(const ManagedAppStatus& app,
 
 } // namespace
 
+std::string make_transaction_id(std::string_view repo_id,
+                                std::string_view target_rel,
+                                std::uint64_t now_epoch,
+                                std::uint64_t sequence,
+                                std::uint64_t pid,
+                                std::uint64_t nonce,
+                                int attempt) {
+    const std::string material =
+        std::string(repo_id) + "|" + std::string(target_rel) + "|" +
+        std::to_string(now_epoch) + "|" + std::to_string(sequence) + "|" +
+        std::to_string(pid) + "|" + std::to_string(nonce) + "|" +
+        std::to_string(attempt);
+    return sha256_hex(material).substr(0, 16);
+}
+
+std::string transaction_stage_rel(std::string_view tx_id) {
+    return std::string("config/kaiupdater/tmp/tx_") + std::string(tx_id) + "_stage.part";
+}
+
+std::string transaction_backup_rel(std::string_view tx_id) {
+    return std::string("config/kaiupdater/tmp/tx_") + std::string(tx_id) + "_backup.bak";
+}
+
 TransactionInstaller::TransactionInstaller(std::filesystem::path sdmc_root,
                                            std::string self_nro_rel_path,
                                            StorageQueryFn storage_query)
@@ -292,32 +324,66 @@ std::filesystem::path TransactionInstaller::tmp_dir() const {
 
 bool TransactionInstaller::has_unresolved_journal() const {
     std::error_code ec;
-    const bool exists = std::filesystem::exists(journal_path(), ec);
-    return exists || static_cast<bool>(ec);
+    const std::filesystem::path jpath = journal_path();
+    if (std::filesystem::exists(jpath, ec) || ec || metadata_sidecar_exists(jpath)) {
+        return true;
+    }
+    const std::filesystem::path state_path = resolve_sdmc_path("config/kaiupdater/state.json", sdmc_root_);
+    return metadata_sidecar_exists(state_path);
 }
 
 RecoveryOutcome TransactionInstaller::recover_pending_transactions(InstallStateStore* state,
                                                                    const std::filesystem::path* state_path) {
     RecoveryOutcome out;
+    if (state_path) {
+        const MetadataReconcileResult state_meta = reconcile_metadata_file(*state_path);
+        if (state_meta.presence == MetadataPresence::Unresolved) {
+            out.status = RecoveryStatus::Failed;
+            out.recovery_required = true;
+            out.error = state_meta.error.empty()
+                ? "Unresolved state.json recovery metadata"
+                : state_meta.error;
+            return out;
+        }
+    }
+
     const std::filesystem::path jpath = journal_path();
-    std::error_code ec;
-    const bool exists = std::filesystem::exists(jpath, ec);
-    if (ec) {
+    const MetadataReconcileResult journal_meta = reconcile_metadata_file(jpath);
+    if (journal_meta.presence == MetadataPresence::Unresolved) {
         out.status = RecoveryStatus::Failed;
         out.recovery_required = true;
-        out.error = "Unable to inspect transaction journal: " + ec.message();
+        out.error = journal_meta.error.empty()
+            ? "Unresolved journal.json recovery metadata"
+            : journal_meta.error;
         return out;
     }
-    if (!exists) {
+    if (journal_meta.presence == MetadataPresence::Absent) {
+        if (state_path && metadata_sidecar_exists(*state_path)) {
+            InstallStateStore probe;
+            std::string state_err;
+            if (!probe.load(*state_path, state_err)) {
+                out.status = RecoveryStatus::Failed;
+                out.recovery_required = true;
+                out.error = "Unresolved state.json recovery metadata: " + state_err;
+                return out;
+            }
+        }
         out.status = RecoveryStatus::Clean;
         return out;
     }
 
     TransactionJournal j;
     if (!read_journal_strict(jpath, self_nro_rel_path_, j, out.error)) {
-        // Preserve corrupt or unsupported journal.json for diagnosis and block installs.
+        // Preserve corrupt or unsupported journal.json, including any `.prev`, for diagnosis.
         out.status = RecoveryStatus::CorruptJournalPreserved;
         out.recovery_required = true;
+        return out;
+    }
+    std::string pred_err;
+    if (!discard_metadata_predecessor(jpath, pred_err)) {
+        out.status = RecoveryStatus::Failed;
+        out.recovery_required = true;
+        out.error = pred_err;
         return out;
     }
 
@@ -326,24 +392,42 @@ RecoveryOutcome TransactionInstaller::recover_pending_transactions(InstallStateS
     const std::filesystem::path backup_abs =
         j.original_existed ? resolve_sdmc_path(j.backup_rel, sdmc_root_) : std::filesystem::path{};
 
-    auto restore_original = [&]() -> bool {
-        if (!j.original_existed) {
-            if (std::filesystem::exists(target_abs, ec) && !file_matches_sha256(target_abs, j.staged_sha256)) {
-                std::filesystem::remove(target_abs, ec);
-            }
-            return true;
+    enum class TargetClass { Absent, Staged, Original, Conflict };
+    const auto classify_target = [&]() -> TargetClass {
+        std::error_code probe_ec;
+        if (!std::filesystem::exists(target_abs, probe_ec)) {
+            return probe_ec ? TargetClass::Conflict : TargetClass::Absent;
         }
-        if (file_matches_sha256(target_abs, j.original_sha256)) {
+        if (file_matches_sha256(target_abs, j.staged_sha256)) {
+            return TargetClass::Staged;
+        }
+        if (j.original_existed && file_matches_sha256(target_abs, j.original_sha256)) {
+            return TargetClass::Original;
+        }
+        return TargetClass::Conflict;
+    };
+
+    auto restore_original = [&]() -> bool {
+        const TargetClass klass = classify_target();
+        if (klass == TargetClass::Conflict) {
+            out.error = "Recovery conflict: " + j.target_rel +
+                        " matches neither the original nor the staged binary";
+            return false;
+        }
+        if (klass == TargetClass::Original || !j.original_existed) {
             return true;
         }
         if (!file_matches_sha256(backup_abs, j.original_sha256)) {
             out.error = "Original backup missing or checksum mismatch during recovery";
             return false;
         }
-        std::string mv_err;
-        if (!move_file_safe(backup_abs, target_abs, mv_err, true)) {
-            out.error = "Failed restoring backup during recovery: " + mv_err;
-            return false;
+        // Only replace a target that is absent or is the staged bytes we wrote.
+        if (klass == TargetClass::Staged || klass == TargetClass::Absent) {
+            std::string mv_err;
+            if (!move_file_safe(backup_abs, target_abs, mv_err, klass == TargetClass::Staged)) {
+                out.error = "Failed restoring backup during recovery: " + mv_err;
+                return false;
+            }
         }
         if (!file_matches_sha256(target_abs, j.original_sha256)) {
             out.error = "Restored target checksum verification failed during recovery";
@@ -352,101 +436,114 @@ RecoveryOutcome TransactionInstaller::recover_pending_transactions(InstallStateS
         return true;
     };
 
-    if (j.phase == JournalPhase::Prepared) {
+    auto remove_artifact = [&](const std::filesystem::path& artifact, const char* label) -> bool {
+        if (artifact.empty()) {
+            return true;
+        }
+        // Sidecars go first. Removing the primary while `.prev` remains would
+        // resurrect the previous file on the next reconcile.
+        const std::filesystem::path prev = std::filesystem::path(artifact.string() + ".prev");
+        const std::filesystem::path tmp = std::filesystem::path(artifact.string() + ".tmp");
+        for (const auto& [extra, extra_label] : {std::pair{&prev, ".prev"}, std::pair{&tmp, ".tmp"}}) {
+            std::error_code rm_ec;
+            if (!std::filesystem::exists(*extra, rm_ec)) {
+                if (rm_ec) {
+                    out.error = std::string("Failed probing ") + label + extra_label + ": " + rm_ec.message();
+                    return false;
+                }
+            } else {
+                std::filesystem::remove(*extra, rm_ec);
+                if (rm_ec || std::filesystem::exists(*extra)) {
+                    out.error = std::string("Failed removing ") + label + extra_label;
+                    return false;
+                }
+            }
+        }
+        std::error_code rm_ec;
+        if (!std::filesystem::exists(artifact, rm_ec)) {
+            if (rm_ec) {
+                out.error = std::string("Failed probing ") + label + ": " + rm_ec.message();
+                return false;
+            }
+            return true;
+        }
+        std::filesystem::remove(artifact, rm_ec);
+        if (rm_ec || std::filesystem::exists(artifact)) {
+            out.error = std::string("Failed removing ") + label +
+                        (rm_ec ? (": " + rm_ec.message()) : "");
+            return false;
+        }
+        return true;
+    };
+
+    auto cleanup_recovered = [&]() -> bool {
+        if (!remove_artifact(backup_abs, "backup")) {
+            return false;
+        }
+        if (!remove_artifact(staged_abs, "staged file")) {
+            return false;
+        }
+        if (!remove_artifact(jpath, "journal.json")) {
+            return false;
+        }
+        return true;
+    };
+
+    const auto mark_cleanup_failed = [&]() {
+        out.status = RecoveryStatus::Failed;
+        out.recovery_required = true;
+        if (out.error.empty()) {
+            out.error = "Recovered target but failed removing recovery metadata";
+        }
+    };
+
+    const TargetClass klass = classify_target();
+    if (klass == TargetClass::Conflict) {
+        out.status = RecoveryStatus::Failed;
+        out.recovery_required = true;
+        out.error = "Recovery conflict: " + j.target_rel +
+                    " matches neither the original nor the staged binary";
+        return out;
+    }
+
+    if (j.phase == JournalPhase::Committed) {
+        if (klass != TargetClass::Staged) {
+            out.status = RecoveryStatus::Failed;
+            out.recovery_required = true;
+            out.error = "Committed transaction target is missing or does not match the staged binary";
+            return out;
+        }
+        if (!cleanup_recovered()) {
+            mark_cleanup_failed();
+            return out;
+        }
+        out.status = RecoveryStatus::Recovered;
+        out.summary = "Cleaned committed transaction metadata for " + j.target_rel;
+        return out;
+    }
+
+    if (klass == TargetClass::Staged) {
+        std::string state_err;
+        if (!persist_state_record(j, state, state_path, state_err)) {
+            out.status = RecoveryStatus::Failed;
+            out.recovery_required = true;
+            out.error = "Promoted binary verified, but state save failed: " + state_err;
+            return out;
+        }
+        out.summary = "Finalized promoted transaction for " + j.target_rel;
+    } else {
         if (!restore_original()) {
             out.status = RecoveryStatus::Failed;
             out.recovery_required = true;
             return out;
         }
-        std::filesystem::remove(staged_abs, ec);
-        if (!backup_abs.empty()) std::filesystem::remove(backup_abs, ec);
-        std::filesystem::remove(jpath, ec);
-        if (ec) {
-            out.status = RecoveryStatus::Failed;
-            out.recovery_required = true;
-            out.error = "Recovered target but failed removing journal.json";
-            return out;
-        }
-        out.status = RecoveryStatus::Recovered;
-        out.summary = "Recovered prepared transaction for " + j.target_rel;
-        return out;
+        out.summary = "Restored original binary for interrupted transaction of " + j.target_rel;
     }
-
-    if (j.phase == JournalPhase::Promoting) {
-        if (file_matches_sha256(target_abs, j.staged_sha256)) {
-            // Promotion actually succeeded prior to crash; finalize state commit.
-            std::string state_err;
-            if (!persist_state_record(j, state, state_path, state_err)) {
-                out.status = RecoveryStatus::Failed;
-                out.recovery_required = true;
-                out.error = "Promoted binary verified, but state save failed: " + state_err;
-                return out;
-            }
-            out.summary = "Completed promoted transaction for " + j.target_rel;
-        } else {
-            if (!restore_original()) {
-                out.status = RecoveryStatus::Failed;
-                out.recovery_required = true;
-                return out;
-            }
-            out.summary = "Restored original binary from interrupted promotion of " + j.target_rel;
-        }
-        std::filesystem::remove(staged_abs, ec);
-        if (!backup_abs.empty()) std::filesystem::remove(backup_abs, ec);
-        std::filesystem::remove(jpath, ec);
-        if (ec) {
-            out.status = RecoveryStatus::Failed;
-            out.recovery_required = true;
-            out.error = "Recovered target but failed removing journal.json";
-            return out;
-        }
-        out.status = RecoveryStatus::Recovered;
-        return out;
-    }
-
-    if (j.phase == JournalPhase::Promoted) {
-        if (file_matches_sha256(target_abs, j.staged_sha256)) {
-            std::string state_err;
-            if (!persist_state_record(j, state, state_path, state_err)) {
-                out.status = RecoveryStatus::Failed;
-                out.recovery_required = true;
-                out.error = "Target updated, but state persistence failed during recovery: " + state_err;
-                return out;
-            }
-            out.summary = "Finalized state commit for promoted " + j.target_rel;
-        } else {
-            if (!restore_original()) {
-                out.status = RecoveryStatus::Failed;
-                out.recovery_required = true;
-                return out;
-            }
-            out.summary = "Restored backup for mismatched promoted file " + j.target_rel;
-        }
-        std::filesystem::remove(staged_abs, ec);
-        if (!backup_abs.empty()) std::filesystem::remove(backup_abs, ec);
-        std::filesystem::remove(jpath, ec);
-        if (ec) {
-            out.status = RecoveryStatus::Failed;
-            out.recovery_required = true;
-            out.error = "Finalized recovery but failed removing journal.json";
-            return out;
-        }
-        out.status = RecoveryStatus::Recovered;
-        return out;
-    }
-
-    // JournalPhase::Committed: state is already saved; finish cleanup idempotently.
-    std::filesystem::remove(staged_abs, ec);
-    if (!backup_abs.empty()) std::filesystem::remove(backup_abs, ec);
-    std::filesystem::remove(jpath, ec);
-    if (ec) {
-        out.status = RecoveryStatus::Failed;
-        out.recovery_required = true;
-        out.error = "Failed clearing committed journal.json";
+    if (!cleanup_recovered()) {
+        mark_cleanup_failed();
         return out;
     }
     out.status = RecoveryStatus::Recovered;
-    out.summary = "Cleaned committed transaction metadata for " + j.target_rel;
     return out;
 }
 
@@ -527,12 +624,45 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
     }
 
     const std::uint64_t seq = tx_counter_.fetch_add(1, std::memory_order_relaxed) + 1;
-    const std::string tx_id = sha256_hex(
-        app.local.entry.id + "|" + app.local.entry.canonical_target_rel + "|" +
-        std::to_string(now_epoch) + "|" + std::to_string(seq)).substr(0, 16);
+    std::uint64_t nonce = 0;
+    if (const char* fixed_nonce = std::getenv("KAIUPDATER_TEST_TX_NONCE")) {
+        nonce = std::strtoull(fixed_nonce, nullptr, 10);
+    } else if (std::FILE* urandom = std::fopen("/dev/urandom", "rb")) {
+        if (std::fread(&nonce, 1, sizeof(nonce), urandom) != sizeof(nonce)) {
+            nonce = 0;
+        }
+        std::fclose(urandom);
+    }
+    const auto pid = static_cast<std::uint64_t>(::getpid());
+    const auto artifact_blocked = [](const std::filesystem::path& path) {
+        std::error_code probe_ec;
+        return std::filesystem::exists(path, probe_ec) || probe_ec || metadata_sidecar_exists(path);
+    };
 
-    const std::string staged_rel = "config/kaiupdater/tmp/tx_" + tx_id + "_stage.part";
-    const std::string backup_rel = "config/kaiupdater/tmp/tx_" + tx_id + "_backup.bak";
+    std::string tx_id;
+    std::string staged_rel;
+    std::string backup_rel;
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        const std::string candidate = make_transaction_id(
+            app.local.entry.id, app.local.entry.canonical_target_rel,
+            now_epoch, seq, pid, nonce, attempt);
+        const std::string stage_rel = transaction_stage_rel(candidate);
+        const std::string back_rel = transaction_backup_rel(candidate);
+        if (artifact_blocked(resolve_sdmc_path(stage_rel, sdmc_root_)) ||
+            artifact_blocked(resolve_sdmc_path(back_rel, sdmc_root_))) {
+            continue;
+        }
+        tx_id = candidate;
+        staged_rel = stage_rel;
+        backup_rel = back_rel;
+        break;
+    }
+    if (tx_id.empty()) {
+        res.recovery_required = true;
+        res.error = "Refusing to overwrite existing recovery artifacts";
+        return res;
+    }
+
     const std::filesystem::path staged_abs = resolve_sdmc_path(staged_rel, sdmc_root_);
     const std::filesystem::path backup_abs = resolve_sdmc_path(backup_rel, sdmc_root_);
     const std::filesystem::path target_abs =
@@ -540,7 +670,6 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
     const std::filesystem::path jpath = journal_path();
 
     std::error_code ec;
-    std::filesystem::remove(staged_abs, ec);
     std::filesystem::create_directories(tmp_dir(), ec);
 
     std::string dl_err;
@@ -627,6 +756,88 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
     j.asset_name = asset.name;
     j.installed_at = now_epoch;
 
+    auto rollback_verified = [&](const std::string& why) -> bool {
+        auto refuse = [&](const std::string& detail) {
+            res.rollback = RollbackOutcome::Failed;
+            res.recovery_required = true;
+            res.error = why + " (" + detail + ")";
+        };
+        std::error_code probe_ec;
+        const bool target_exists = std::filesystem::exists(target_abs, probe_ec);
+        if (probe_ec) {
+            refuse("failed probing target during rollback: " + probe_ec.message());
+            return false;
+        }
+        if (!orig_exists) {
+            if (target_exists && file_matches_sha256(target_abs, actual_sha256)) {
+                std::filesystem::remove(target_abs, probe_ec);
+                if (probe_ec || std::filesystem::exists(target_abs)) {
+                    refuse("failed removing partial target");
+                    return false;
+                }
+            } else if (target_exists) {
+                refuse("rollback refused: unexpected target contents");
+                return false;
+            }
+            res.rollback = RollbackOutcome::Succeeded;
+            return true;
+        }
+        if (target_exists &&
+            !file_matches_sha256(target_abs, orig_sha256) &&
+            !file_matches_sha256(target_abs, actual_sha256)) {
+            refuse("rollback refused: target matches neither original nor staged binary");
+            return false;
+        }
+        if (file_matches_sha256(target_abs, orig_sha256)) {
+            res.rollback = RollbackOutcome::Succeeded;
+            return true;
+        }
+        if (!file_matches_sha256(backup_abs, orig_sha256)) {
+            refuse("rollback refused: backup checksum mismatch");
+            return false;
+        }
+        std::string rb_err;
+        if (!move_file_safe(backup_abs, target_abs, rb_err, true) ||
+            !file_matches_sha256(target_abs, orig_sha256)) {
+            refuse(rb_err.empty() ? "rollback target checksum mismatch" : rb_err);
+            return false;
+        }
+        res.rollback = RollbackOutcome::Succeeded;
+        return true;
+    };
+    auto remove_metadata_tree = [&](const std::filesystem::path& artifact) -> bool {
+        std::error_code rm_ec;
+        for (const char* suffix : {".prev", ".tmp", ""}) {
+            std::filesystem::path candidate = artifact;
+            candidate += suffix;
+            if (!std::filesystem::exists(candidate, rm_ec)) {
+                if (rm_ec) {
+                    return false;
+                }
+                continue;
+            }
+            std::filesystem::remove(candidate, rm_ec);
+            if (rm_ec || std::filesystem::exists(candidate)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    auto discard_after_verified_rollback = [&]() {
+        std::error_code rm_ec;
+        std::filesystem::remove(staged_abs, rm_ec);
+        if (!remove_metadata_tree(jpath) || std::filesystem::exists(jpath)) {
+            res.recovery_required = true;
+            res.error += " (rollback verified but journal.json remains)";
+        }
+    };
+    auto journal_has_phase = [&](JournalPhase expected) -> bool {
+        TransactionJournal on_disk;
+        std::string read_err;
+        return read_journal_strict(jpath, self_nro_rel_path_, on_disk, read_err) &&
+               on_disk.phase == expected;
+    };
+
     if (fault == InstallFaultPoint::BeforePreparedJournal) {
         std::filesystem::remove(staged_abs, ec);
         res.error = "Simulated fault before Prepared journal";
@@ -650,11 +861,19 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
         std::string bk_err;
         if (!move_file_safe(target_abs, backup_abs, bk_err, false, fs_fault_hook)) {
             std::filesystem::remove(staged_abs, ec);
-            std::filesystem::remove(jpath, ec);
-            res.error = "Failed backing up existing NRO: " + bk_err;
+            if (file_matches_sha256(target_abs, orig_sha256)) {
+                std::filesystem::remove(jpath, ec);
+                res.error = "Failed backing up existing NRO: " + bk_err;
+            } else {
+                res.recovery_required = true;
+                res.rollback = RollbackOutcome::Failed;
+                res.error = "Failed backing up existing NRO and target is no longer the original: " + bk_err;
+            }
             return res;
         }
     }
+
+    crash_process_if_stage("install_after_backup", backup_abs);
 
     if (fault == InstallFaultPoint::AfterBackupBeforePromotingJournal) {
         res.recovery_required = true;
@@ -664,20 +883,24 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
 
     j.phase = JournalPhase::Promoting;
     if (!write_journal(jpath, j, j_err, fs_fault_hook)) {
-        if (orig_exists) {
-            std::string rb_err;
-            if (!move_file_safe(backup_abs, target_abs, rb_err, true)) {
-                res.rollback = RollbackOutcome::Failed;
-                res.recovery_required = true;
-                res.error = j_err + " (and rollback failed: " + rb_err + ")";
+        std::string pred_err;
+        if (journal_has_phase(JournalPhase::Promoting) &&
+            discard_metadata_predecessor(jpath, pred_err)) {
+            // The new phase is committed. A leftover predecessor was removed.
+        } else if (journal_has_phase(JournalPhase::Promoting)) {
+            res.recovery_required = true;
+            res.error = "Promoting journal committed but predecessor remains: " + pred_err;
+            return res;
+        } else {
+            if (!rollback_verified(j_err)) {
                 return res;
             }
-            res.rollback = RollbackOutcome::Succeeded;
+            discard_after_verified_rollback();
+            if (!res.recovery_required) {
+                res.error = j_err;
+            }
+            return res;
         }
-        std::filesystem::remove(staged_abs, ec);
-        std::filesystem::remove(jpath, ec);
-        res.error = j_err;
-        return res;
     }
 
     if (fault == InstallFaultPoint::AfterPromotingJournalBeforeMove) {
@@ -694,24 +917,17 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
         if (fault == InstallFaultPoint::PromoteMoveFails) {
             mv_err = "Simulated promote move failure";
         }
-        if (orig_exists) {
-            std::string rb_err;
-            if (!move_file_safe(backup_abs, target_abs, rb_err, true)) {
-                res.rollback = RollbackOutcome::Failed;
-                res.recovery_required = true;
-                res.error = "Failed promoting staged NRO (" + mv_err +
-                            ") AND rollback failed (" + rb_err + ")";
-                return res;
-            }
-            res.rollback = RollbackOutcome::Succeeded;
-        } else if (std::filesystem::exists(target_abs, ec)) {
-            std::filesystem::remove(target_abs, ec);
+        if (!rollback_verified("Failed promoting staged NRO: " + mv_err)) {
+            return res;
         }
-        std::filesystem::remove(staged_abs, ec);
-        std::filesystem::remove(jpath, ec);
-        res.error = "Failed promoting staged NRO: " + mv_err;
+        discard_after_verified_rollback();
+        if (!res.recovery_required) {
+            res.error = "Failed promoting staged NRO: " + mv_err;
+        }
         return res;
     }
+
+    crash_process_if_stage("install_after_promote", target_abs);
 
     if (fault == InstallFaultPoint::AfterPromoteBeforePromotedJournal) {
         res.recovery_required = true;
@@ -721,9 +937,15 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
 
     j.phase = JournalPhase::Promoted;
     if (!write_journal(jpath, j, j_err, fs_fault_hook)) {
-        res.recovery_required = true;
-        res.error = "Target promoted, but journal update failed (backup preserved): " + j_err;
-        return res;
+        std::string pred_err;
+        if (!(journal_has_phase(JournalPhase::Promoted) &&
+              discard_metadata_predecessor(jpath, pred_err))) {
+            res.recovery_required = true;
+            res.error = journal_has_phase(JournalPhase::Promoted)
+                ? ("Promoted journal committed but predecessor remains: " + pred_err)
+                : ("Target promoted, but journal update failed (backup preserved): " + j_err);
+            return res;
+        }
     }
 
     if (fault == InstallFaultPoint::AfterPromotedBeforeStateSave) {
@@ -748,9 +970,15 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
 
     j.phase = JournalPhase::Committed;
     if (!write_journal(jpath, j, j_err, fs_fault_hook)) {
-        res.recovery_required = true;
-        res.error = "State saved, but Committed journal write failed: " + j_err;
-        return res;
+        std::string pred_err;
+        if (!(journal_has_phase(JournalPhase::Committed) &&
+              discard_metadata_predecessor(jpath, pred_err))) {
+            res.recovery_required = true;
+            res.error = journal_has_phase(JournalPhase::Committed)
+                ? ("Committed journal committed but predecessor remains: " + pred_err)
+                : ("State saved, but Committed journal write failed: " + j_err);
+            return res;
+        }
     }
 
     if (fault == InstallFaultPoint::AfterCommittedBeforeCleanup) {
@@ -759,11 +987,47 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
         return res;
     }
 
-    if (orig_exists) {
-        std::filesystem::remove(backup_abs, ec);
+    crash_process_if_stage("install_during_cleanup", jpath);
+
+    if (orig_exists && fs_fault_hook && !fs_fault_hook("cleanup_backup")) {
+        res.recovery_required = true;
+        res.error = "Cleanup failed removing backup; committed journal retained";
+        return res;
     }
-    std::filesystem::remove(staged_abs, ec);
-    std::filesystem::remove(jpath, ec);
+
+    auto remove_committed_artifact = [&](const std::filesystem::path& artifact, const char* label) -> bool {
+        std::error_code rm_ec;
+        if (!std::filesystem::exists(artifact, rm_ec)) {
+            if (rm_ec) {
+                res.recovery_required = true;
+                res.error = std::string("Cleanup failed probing ") + label + ": " + rm_ec.message() +
+                            "; committed journal retained";
+                return false;
+            }
+            return true;
+        }
+        std::filesystem::remove(artifact, rm_ec);
+        if (rm_ec || std::filesystem::exists(artifact)) {
+            res.recovery_required = true;
+            res.error = std::string("Cleanup failed removing ") + label +
+                        (rm_ec ? (": " + rm_ec.message()) : "") +
+                        "; committed journal retained";
+            return false;
+        }
+        return true;
+    };
+    if (orig_exists && !remove_committed_artifact(backup_abs, "backup")) {
+        return res;
+    }
+    if (!remove_committed_artifact(staged_abs, "staged file")) {
+        return res;
+    }
+    if (!remove_metadata_tree(jpath) || std::filesystem::exists(jpath) ||
+        metadata_sidecar_exists(jpath)) {
+        res.recovery_required = true;
+        res.error = "Cleanup failed removing journal.json";
+        return res;
+    }
 
     res.ok = true;
     res.installed_sha256 = actual_sha256;

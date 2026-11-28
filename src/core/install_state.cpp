@@ -28,10 +28,22 @@ std::uint64_t get_u64(yyjson_val* obj, const char* key) {
 
 bool InstallStateStore::load(const std::filesystem::path& path, std::string& out_error) {
     records_.clear();
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) {
+    const MetadataReconcileResult reconciled = reconcile_metadata_file(path);
+    if (reconciled.presence == MetadataPresence::Unresolved) {
+        out_error = reconciled.error.empty()
+            ? ("Unresolved state recovery metadata for " + path.string())
+            : reconciled.error;
+        return false;
+    }
+    if (reconciled.presence == MetadataPresence::Absent) {
         out_error.clear();
         return true;
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+        out_error = "State metadata reconcile reported a file that is not readable: " + path.string();
+        return false;
     }
 
     std::string text;
@@ -88,11 +100,32 @@ bool InstallStateStore::load(const std::filesystem::path& path, std::string& out
     }
 
     yyjson_doc_free(doc);
+    // Primary parsed. A leftover `.prev` is the pre-commit copy and is safe to drop.
+    if (!discard_metadata_predecessor(path, out_error)) {
+        return false;
+    }
     out_error.clear();
     return true;
 }
 
 bool InstallStateStore::save(const std::filesystem::path& path, std::string& out_error) const {
+    if (metadata_sidecar_exists(path)) {
+        out_error = "Unresolved state recovery metadata; refusing to overwrite " + path.string();
+        return false;
+    }
+    std::error_code exists_ec;
+    if (std::filesystem::exists(path, exists_ec)) {
+        InstallStateStore existing;
+        std::string existing_err;
+        if (!existing.load(path, existing_err)) {
+            out_error = "Refusing to overwrite unreadable state.json: " + existing_err;
+            return false;
+        }
+    } else if (exists_ec) {
+        out_error = "Failed probing state.json: " + exists_ec.message();
+        return false;
+    }
+
     yyjson_mut_doc* doc = yyjson_mut_doc_new(nullptr);
     if (!doc) {
         out_error = "Out of memory allocating state.json";
@@ -147,6 +180,14 @@ void InstallStateStore::upsert(InstallationRecord record) {
 
 void InstallStateStore::remove(const std::string& repo_id) {
     records_.erase(repo_id);
+}
+
+void InstallStateStore::merge_missing_from(const InstallStateStore& other) {
+    for (const auto& [id, rec] : other.records_) {
+        if (records_.find(id) == records_.end()) {
+            records_.emplace(id, rec);
+        }
+    }
 }
 
 std::vector<LocalInventoryItem> inspect_local_inventory(

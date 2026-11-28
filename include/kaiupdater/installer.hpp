@@ -14,6 +14,19 @@
 
 namespace kaiupdater {
 
+/// 16-hex transaction id. `sequence`, `pid`, `nonce`, and `attempt` keep paths
+/// unique across process restarts.
+std::string make_transaction_id(std::string_view repo_id,
+                                std::string_view target_rel,
+                                std::uint64_t now_epoch,
+                                std::uint64_t sequence,
+                                std::uint64_t pid,
+                                std::uint64_t nonce,
+                                int attempt);
+
+std::string transaction_stage_rel(std::string_view tx_id);
+std::string transaction_backup_rel(std::string_view tx_id);
+
 enum class JournalPhase {
     Prepared,
     Promoting,
@@ -91,6 +104,7 @@ public:
                                   std::string self_nro_rel_path = "switch/KaiUpdater/KaiUpdater.nro",
                                   StorageQueryFn storage_query = nullptr);
 
+    /// True when journal or state recovery metadata is still on disk.
     bool has_unresolved_journal() const;
 
     /// Idempotent write-ahead recovery. Preserves corrupt/unsupported journals

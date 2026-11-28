@@ -244,6 +244,18 @@ void test_update_resolution_edge_cases() {
         st_changed, st_missing_sums, st_unverified, st_unauth, st_verified};
     const auto batch = kaiupdater::select_batch_update_indices(batch_inputs);
     assert(batch.size() == 1 && batch[0] == 4);
+
+    // Stale cache and rate-limit fallbacks are not fresh enough for unattended batch.
+    auto stale_cache = st_verified;
+    stale_cache.freshness = kaiupdater::ReleaseFreshness::StaleCache;
+    auto stale_limit = st_verified;
+    stale_limit.freshness = kaiupdater::ReleaseFreshness::StaleOnRateLimit;
+    auto validated = st_verified;
+    validated.freshness = kaiupdater::ReleaseFreshness::ValidatedNotModified;
+    const auto fresh_batch = kaiupdater::select_batch_update_indices(
+        std::vector<kaiupdater::ManagedAppStatus>{stale_cache, stale_limit, validated, st_verified});
+    assert(fresh_batch.size() == 2);
+    assert(fresh_batch[0] == 2 && fresh_batch[1] == 3);
 }
 
 } // namespace

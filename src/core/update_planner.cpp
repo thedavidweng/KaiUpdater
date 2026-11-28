@@ -169,7 +169,11 @@ ManagedAppStatus resolve_app_status(
 std::vector<std::size_t> select_batch_update_indices(std::span<const ManagedAppStatus> apps) {
     std::vector<std::size_t> indices;
     for (std::size_t i = 0; i < apps.size(); ++i) {
+        const bool fresh_metadata =
+            apps[i].freshness == ReleaseFreshness::Fresh ||
+            apps[i].freshness == ReleaseFreshness::ValidatedNotModified;
         if (apps[i].status == UpdateStatus::UpdateAvailable &&
+            fresh_metadata &&
             !apps[i].protected_target &&
             !apps[i].unauthorized_target &&
             !apps[i].configured_checksum_missing &&

@@ -43,7 +43,7 @@ A clean host test run or Docker cross-build does **not** establish hardware comp
 |---:|---|---|---|
 | 1 | Single `.nro` download streams to `tmp/`, verifies SHA-256 + `NRO0`/`MOD0`/`OUN0 (platform=2)`/`ASET`, checks SD space, and commits via write-ahead journal and backup preservation (crash recovery, not hardware power-loss atomicity). | `not tested` | |
 | 2 | Canceling mid-download (`B`) leaves existing `.nro` untouched and cleans temporary files. | `not tested` | |
-| 3 | Batch update (`Y`) updates only verified `UpdateAvailable` entries and skips `UpToDate`, `AssetChanged`, `LocalNewer`, `UnknownVersion`, `AmbiguousAsset`, `MissingChecksumManifest`, `UnauthorizedTarget`, and unverified assets. | `not tested` | |
+| 3 | Batch update (`Y`) updates only verified `UpdateAvailable` entries whose release metadata is `Fresh` or `ValidatedNotModified`, and skips `UpToDate`, `StaleCache`, `StaleOnRateLimit`, `AssetChanged`, `LocalNewer`, `UnknownVersion`, `AmbiguousAsset`, `MissingChecksumManifest`, `UnauthorizedTarget`, and unverified assets. | `not tested` | |
 | 4 | Modifying an installed `.nro` externally invalidates `state.json` on next scan and re-reads `NACP`. | `not tested` | |
-| 5 | Interrupted transaction recovery (`journal.json`) restores backup idempotently on next launch, preserves corrupt journals, and blocks new writes while unresolved. | `not tested` | |
+| 5 | Interrupted transaction recovery (`journal.json`, including `.prev` / `.tmp`) restores backup idempotently on next launch, preserves corrupt journals and conflicting targets, and blocks new writes while unresolved. | `not tested` | Host subprocess tests cover process crash only. |
 | 6 | Protected paths (`kaihen/`, `hbmenu.nro`, `KaiUpdater.nro`) and destinations outside `sdmc:/switch/*.nro` are rejected without modification. | `not tested` | |

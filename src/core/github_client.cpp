@@ -19,6 +19,25 @@ constexpr std::size_t kMaxAssetDownloadBytes = 256u * 1024u * 1024u;
 constexpr std::uint64_t kDefaultSecondaryCooldownSec = 60;
 constexpr const char* kUserAgent = "KaiUpdater/0.1.0";
 
+/// `cache.json` is reconstructable. Heal crashed replaces so the strict
+/// writer, which refuses to clobber `.prev` / lone `.tmp`, cannot wedge it.
+/// Installation records in `state.json` do not use this path.
+void heal_reconstructable_metadata(const std::filesystem::path& path) {
+    (void)reconcile_metadata_file(path);
+    std::error_code ec;
+    std::filesystem::path prev = path;
+    prev += ".prev";
+    std::filesystem::path tmp = path;
+    tmp += ".tmp";
+    if (std::filesystem::exists(path, ec)) {
+        std::filesystem::remove(prev, ec);
+        std::filesystem::remove(tmp, ec);
+        return;
+    }
+    std::filesystem::remove(tmp, ec);
+    std::filesystem::remove(prev, ec);
+}
+
 bool ascii_iequals(std::string_view a, std::string_view b) {
     if (a.size() != b.size()) return false;
     for (std::size_t i = 0; i < a.size(); ++i) {
@@ -198,6 +217,7 @@ std::string HttpResponse::header_value(std::string_view key) const {
 bool ReleaseCacheStore::load(const std::filesystem::path& path, std::string& out_error) {
     entries_.clear();
     rate_limit_ = RateLimitInfo{};
+    heal_reconstructable_metadata(path);
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
         out_error.clear();
@@ -253,6 +273,7 @@ bool ReleaseCacheStore::load(const std::filesystem::path& path, std::string& out
 }
 
 bool ReleaseCacheStore::save(const std::filesystem::path& path, std::string& out_error) const {
+    heal_reconstructable_metadata(path);
     yyjson_mut_doc* doc = yyjson_mut_doc_new(nullptr);
     if (!doc) {
         out_error = "OOM serializing cache.json";

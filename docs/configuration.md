@@ -10,10 +10,10 @@ All KaiUpdater files on the console live under `sdmc:/config/kaiupdater/`:
 |---|---|
 | `repos.json` | The apps to manage. KaiUpdater only reads this file. |
 | `config.json` | Optional settings, such as `github_token` to raise the API quota from 60 to 5,000 requests per hour. |
-| `state.json` | `Installation Record` store (`release_id`, `release_tag`, `asset_id`, `installed_paths`, `installed_sha256`). |
-| `cache.json` | Conditional request cache (`ETag`, `Last-Modified`, cached release summary, rate-limit reset). |
-| `tmp/journal.json` | Active `Transaction Journal` (`schema_version = 2`) used for crash recovery on startup. |
-| `tmp/` | `Staging Area`, transient backups (`*.bak`), and the transaction journal. |
+| `state.json` | `Installation Record` store (`release_id`, `release_tag`, `asset_id`, `installed_paths`, `installed_sha256`). A crashed replace may leave `state.json.prev` and `state.json.tmp`; startup restores `.prev` and does not treat a missing primary as an empty store. |
+| `cache.json` | Conditional request cache (`ETag`, `Last-Modified`, cached release summary, rate-limit reset). Reconstructable; not an installation record. |
+| `journal.json` | Active `Transaction Journal` (`schema_version = 2`) used for crash recovery on startup. `journal.json.prev` and `journal.json.tmp` are recovery sidecars, not a second journal. |
+| `tmp/` | `Staging Area` and transient backups (`tx_<tx_id>_stage.part`, `tx_<tx_id>_backup.bak`). |
 
 ## `repos.json` Schema (`v0.1.0`)
 

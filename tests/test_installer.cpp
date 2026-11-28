@@ -1,10 +1,17 @@
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <string>
+#include <thread>
 #include <vector>
 
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "kaiupdater/async_worker.hpp"
 #include "kaiupdater/installer.hpp"
 #include "kaiupdater/sha256.hpp"
 
@@ -393,11 +400,466 @@ void test_safety_rejections_and_cancellation() {
     std::filesystem::remove_all(tmp);
 }
 
+std::string read_text(const std::filesystem::path& path) {
+    std::string text;
+    std::string err;
+    assert(kaiupdater::read_file_bounded(path, 1024u * 1024u, text, err));
+    return text;
+}
+
+void test_metadata_reconcile_and_state_preservation() {
+    const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "kaiupdater_test_meta";
+    std::filesystem::remove_all(tmp);
+    const std::filesystem::path state_path = tmp / "state.json";
+    write_text(state_path, "{\"schema_version\":1,\"records\":{\"keep\":\"record-from-prev\"}}");
+    write_text(std::filesystem::path(state_path.string() + ".tmp"), "SHOULD-NOT-WIN");
+    std::filesystem::rename(state_path, std::filesystem::path(state_path.string() + ".prev"));
+
+    const auto reconciled = kaiupdater::reconcile_metadata_file(state_path);
+    assert(reconciled.presence == kaiupdater::MetadataPresence::Ready);
+    assert(read_text(state_path).find("record-from-prev") != std::string::npos);
+    assert(!std::filesystem::exists(std::filesystem::path(state_path.string() + ".prev")));
+    assert(!std::filesystem::exists(std::filesystem::path(state_path.string() + ".tmp")));
+
+    // A predecessor left beside a committed file is not deleted until the file parses.
+    write_text(std::filesystem::path(state_path.string() + ".prev"), "previous-good");
+    write_text(state_path, "{not-json");
+    kaiupdater::InstallStateStore blocked;
+    std::string err;
+    assert(!blocked.load(state_path, err));
+    assert(read_text(state_path) == "{not-json");
+    assert(read_text(std::filesystem::path(state_path.string() + ".prev")) == "previous-good");
+    kaiupdater::InstallStateStore empty;
+    assert(!empty.save(state_path, err));
+    assert(read_text(state_path) == "{not-json");
+
+    // Lone uncommitted temp stays on disk and blocks a new overwrite.
+    std::filesystem::remove(state_path);
+    std::filesystem::remove(std::filesystem::path(state_path.string() + ".prev"));
+    write_text(std::filesystem::path(state_path.string() + ".tmp"), "only-temp");
+    assert(kaiupdater::reconcile_metadata_file(state_path).presence ==
+           kaiupdater::MetadataPresence::Unresolved);
+    assert(read_text(std::filesystem::path(state_path.string() + ".tmp")) == "only-temp");
+    assert(!empty.save(state_path, err));
+
+    const std::filesystem::path sample = tmp / "atomic.txt";
+    assert(kaiupdater::write_file_atomic(sample, "ORIGINAL", err));
+    write_text(std::filesystem::path(sample.string() + ".prev"), "KEEP");
+    assert(!kaiupdater::write_file_atomic(sample, "CORRUPT", err));
+    assert(read_text(sample) == "ORIGINAL");
+    assert(read_text(std::filesystem::path(sample.string() + ".prev")) == "KEEP");
+
+    std::filesystem::remove_all(tmp);
+}
+
+void test_recovery_conflict_path_and_cleanup() {
+    const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "kaiupdater_test_conflict";
+    std::filesystem::remove_all(tmp);
+    const std::filesystem::path sdmc = tmp / "sdmc";
+    const std::filesystem::path state_path = sdmc / "config/kaiupdater/state.json";
+    const std::filesystem::path target_abs = sdmc / "switch/Demo/Demo.nro";
+    const auto entry = make_demo_entry();
+    const auto old_bytes = make_nro_bytes("0.1.0");
+    const auto new_bytes = make_nro_bytes("0.2.0");
+    const auto other_bytes = make_nro_bytes("9.9.9");
+    const std::string old_hash = kaiupdater::sha256_hex(old_bytes);
+    const std::string new_hash = kaiupdater::sha256_hex(new_bytes);
+    const std::string other_hash = kaiupdater::sha256_hex(other_bytes);
+    const std::string tx = "0123456789abcdef";
+    const auto stage = sdmc / kaiupdater::transaction_stage_rel(tx);
+    const auto backup = sdmc / kaiupdater::transaction_backup_rel(tx);
+
+    write_bytes(target_abs, other_bytes);
+    write_bytes(backup, old_bytes);
+    write_bytes(stage, new_bytes);
+    kaiupdater::TransactionInstaller installer(sdmc);
+    write_text(installer.journal_path(),
+               R"({"schema_version":2,"tx_id":")" + tx +
+               R"(","phase":"promoting","repo_id":")" + entry.id +
+               R"(","repo":"owner/demo","target_rel":"switch/Demo/Demo.nro","staged_rel":")" +
+               kaiupdater::transaction_stage_rel(tx) + R"(","backup_rel":")" +
+               kaiupdater::transaction_backup_rel(tx) +
+               R"(","original_existed":true,"original_sha256":")" + old_hash +
+               R"(","staged_sha256":")" + new_hash +
+               R"(","staged_size":1,"release_id":99,"release_tag":"v0.2.0","asset_id":5,"asset_name":"Demo.nro","installed_at":100})");
+
+    kaiupdater::InstallStateStore state;
+    const auto conflict = installer.recover_pending_transactions(&state, &state_path);
+    assert(conflict.status == kaiupdater::RecoveryStatus::Failed);
+    assert(conflict.recovery_required);
+    assert(conflict.error.find("neither") != std::string::npos);
+    assert(disk_hash(target_abs) == other_hash);
+    assert(std::filesystem::exists(installer.journal_path()));
+    assert(disk_hash(backup) == old_hash);
+    const auto again = installer.recover_pending_transactions(&state, &state_path);
+    assert(again.recovery_required);
+    assert(disk_hash(target_abs) == other_hash);
+
+    // Staging path inside tmp/ but for a different transaction id is rejected.
+    write_text(installer.journal_path(),
+               R"({"schema_version":2,"tx_id":")" + tx +
+               R"(","phase":"prepared","repo_id":")" + entry.id +
+               R"(","repo":"owner/demo","target_rel":"switch/Demo/Demo.nro","staged_rel":"config/kaiupdater/tmp/tx_ffffffffffffffff_stage.part","backup_rel":")" +
+               kaiupdater::transaction_backup_rel(tx) +
+               R"(","original_existed":true,"original_sha256":")" + old_hash +
+               R"(","staged_sha256":")" + new_hash +
+               R"(","staged_size":1,"release_id":99,"release_tag":"v0.2.0","asset_id":5,"asset_name":"Demo.nro","installed_at":100})");
+    const auto bad_path = installer.recover_pending_transactions(&state, &state_path);
+    assert(bad_path.status == kaiupdater::RecoveryStatus::CorruptJournalPreserved);
+    assert(std::filesystem::exists(installer.journal_path()));
+    std::filesystem::remove(installer.journal_path());
+
+    // Pre-existing stage artifact for the first id is not overwritten.
+    assert(setenv("KAIUPDATER_TEST_TX_NONCE", "7", 1) == 0);
+    const std::string blocked_id = kaiupdater::make_transaction_id(
+        entry.id, entry.canonical_target_rel, 1000, 1,
+        static_cast<std::uint64_t>(::getpid()), 7, 0);
+    const auto blocked_stage = sdmc / kaiupdater::transaction_stage_rel(blocked_id);
+    write_bytes(blocked_stage, old_bytes);
+    const std::string blocked_hash = disk_hash(blocked_stage);
+
+    write_bytes(target_abs, old_bytes);
+    FakeHttpClient http;
+    http.nro_payload = new_bytes;
+    http.sums_body = new_hash + "  Demo.nro\n";
+    kaiupdater::GitHubClient gh(http);
+    kaiupdater::TransactionInstaller fresh(sdmc);
+    const auto status = make_app_status(entry, "0.1.0", old_hash, "v0.2.0", new_bytes, true);
+    const auto installed = fresh.install_nro(
+        status, gh, kaiupdater::AppConfig{}, state, state_path, nullptr, nullptr, 1000);
+    assert(installed.ok);
+    assert(disk_hash(blocked_stage) == blocked_hash);
+    assert(disk_hash(target_abs) == new_hash);
+    unsetenv("KAIUPDATER_TEST_TX_NONCE");
+
+    // Cleanup failure keeps the committed journal for a later retry.
+    write_bytes(target_abs, old_bytes);
+    kaiupdater::InstallStateStore state2;
+    kaiupdater::TransactionInstaller cleanup_installer(sdmc);
+    const kaiupdater::FsFaultHook fail_cleanup = [](std::string_view stage) {
+        return stage != "cleanup_backup";
+    };
+    const auto cleanup_fail = cleanup_installer.install_nro(
+        status, gh, kaiupdater::AppConfig{}, state2, state_path, nullptr, nullptr, 1000,
+        kaiupdater::InstallFaultPoint::None, fail_cleanup);
+    assert(!cleanup_fail.ok && cleanup_fail.recovery_required);
+    assert(std::filesystem::exists(cleanup_installer.journal_path()));
+    assert(read_text(cleanup_installer.journal_path()).find("committed") != std::string::npos);
+    assert(disk_hash(target_abs) == new_hash);
+    kaiupdater::TransactionInstaller cleanup_recovery(sdmc);
+    const auto cleaned = cleanup_recovery.recover_pending_transactions(&state2, &state_path);
+    assert(!cleaned.recovery_required);
+    assert(!std::filesystem::exists(cleanup_recovery.journal_path()));
+    assert(disk_hash(target_abs) == new_hash);
+
+    // Rollback must not report success when the backup hash does not match.
+    write_bytes(target_abs, old_bytes);
+    int moves = 0;
+    const kaiupdater::FsFaultHook corrupt_backup = [&](std::string_view stage) {
+        if (stage == "move_before_swap") {
+            ++moves;
+            if (moves == 2) {
+                for (const auto& ent : std::filesystem::directory_iterator(sdmc / "config/kaiupdater/tmp")) {
+                    if (ent.path().filename().string().find("_backup.bak") != std::string::npos) {
+                        write_bytes(ent.path(), other_bytes);
+                    }
+                }
+                return false;
+            }
+        }
+        return true;
+    };
+    kaiupdater::InstallStateStore state3;
+    kaiupdater::TransactionInstaller rollback_installer(sdmc);
+    const auto rolled = rollback_installer.install_nro(
+        status, gh, kaiupdater::AppConfig{}, state3, state_path, nullptr, nullptr, 3000,
+        kaiupdater::InstallFaultPoint::None, corrupt_backup);
+    assert(!rolled.ok);
+    assert(rolled.rollback == kaiupdater::RollbackOutcome::Failed);
+    assert(rolled.recovery_required);
+    assert(std::filesystem::exists(rollback_installer.journal_path()));
+    assert(!std::filesystem::exists(target_abs));
+
+    std::filesystem::remove_all(tmp);
+}
+
+int crash_worker_entry(const char* scenario, const char* sdmc_text) {
+    const std::filesystem::path sdmc(sdmc_text);
+    kaiupdater::set_force_fat_style_replace(true);
+    const std::string kind = scenario;
+    if (kind == "journal-metadata") {
+        kaiupdater::set_process_crash_stage("write_after_prev_backup", 1, "journal.json");
+    } else if (kind == "backup") {
+        kaiupdater::set_process_crash_stage("install_after_backup", 1);
+    } else if (kind == "promote") {
+        kaiupdater::set_process_crash_stage("install_after_promote", 1);
+    } else if (kind == "state-metadata") {
+        kaiupdater::set_process_crash_stage("write_after_prev_backup", 1, "state.json");
+    } else if (kind == "cleanup") {
+        kaiupdater::set_process_crash_stage("install_during_cleanup", 1);
+    } else {
+        return 2;
+    }
+
+    const auto entry = make_demo_entry();
+    const auto old_bytes = make_nro_bytes("0.1.0");
+    const auto new_bytes = make_nro_bytes("0.2.0");
+    const std::string old_hash = kaiupdater::sha256_hex(old_bytes);
+    const std::string new_hash = kaiupdater::sha256_hex(new_bytes);
+    FakeHttpClient http;
+    http.nro_payload = new_bytes;
+    http.sums_body = new_hash + "  Demo.nro\n";
+    kaiupdater::GitHubClient gh(http);
+    kaiupdater::InstallStateStore state;
+    kaiupdater::TransactionInstaller installer(sdmc);
+    const auto status = make_app_status(entry, "0.1.0", old_hash, "v0.2.0", new_bytes, true);
+    const auto result = installer.install_nro(
+        status, gh, kaiupdater::AppConfig{}, state,
+        sdmc / "config/kaiupdater/state.json", nullptr, nullptr, 1000);
+    (void)result;
+    return 2;
+}
+
+void expect_crash(const char* self, const char* scenario, const std::filesystem::path& sdmc) {
+    const pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        execl(self, self, "--crash-worker", scenario, sdmc.c_str(), static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    int status = 0;
+    assert(waitpid(pid, &status, 0) == pid);
+    assert(WIFEXITED(status));
+    assert(WEXITSTATUS(status) == kaiupdater::kProcessCrashExitCode);
+}
+
+void test_subprocess_fat_crash_recovery(const char* self) {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "kaiupdater_test_crash";
+    std::filesystem::remove_all(root);
+    const auto entry = make_demo_entry();
+    const auto old_bytes = make_nro_bytes("0.1.0");
+    const auto new_bytes = make_nro_bytes("0.2.0");
+    const std::string old_hash = kaiupdater::sha256_hex(old_bytes);
+    const std::string new_hash = kaiupdater::sha256_hex(new_bytes);
+    const std::string marker = "record-from-prev";
+    const std::string seed =
+        std::string("{\"schema_version\":1,\"records\":{\"owner/other|switch/Other/Other.nro\":{") +
+        "\"repo\":\"owner/other\",\"target_path\":\"switch/Other/Other.nro\",\"release_id\":1," +
+        "\"release_tag\":\"" + marker + "\",\"asset_id\":1,\"asset_name\":\"Other.nro\"," +
+        "\"installed_sha256\":\"" + std::string(64, 'a') + "\",\"installed_at\":1," +
+        "\"installed_paths\":[\"switch/Other/Other.nro\"]}}}";
+
+    const auto prepare = [&](const std::filesystem::path& sdmc) {
+        std::filesystem::remove_all(sdmc);
+        write_bytes(sdmc / "switch/Demo/Demo.nro", old_bytes);
+        write_text(sdmc / "config/kaiupdater/state.json", seed);
+    };
+    const auto fresh_recover = [&](const std::filesystem::path& sdmc) {
+        kaiupdater::InstallStateStore state;
+        kaiupdater::TransactionInstaller installer(sdmc);
+        const std::filesystem::path state_path = sdmc / "config/kaiupdater/state.json";
+        const auto outcome = installer.recover_pending_transactions(&state, &state_path);
+        return std::pair{outcome, installer.has_unresolved_journal()};
+    };
+
+    {
+        const auto sdmc = root / "journal";
+        prepare(sdmc);
+        expect_crash(self, "journal-metadata", sdmc);
+        const auto journal = sdmc / "config/kaiupdater/journal.json";
+        assert(!std::filesystem::exists(journal));
+        assert(std::filesystem::exists(std::filesystem::path(journal.string() + ".prev")));
+        assert(std::filesystem::exists(std::filesystem::path(journal.string() + ".tmp")));
+        assert(read_text(std::filesystem::path(journal.string() + ".prev")).find("prepared") != std::string::npos);
+        assert(read_text(std::filesystem::path(journal.string() + ".tmp")).find("promoting") != std::string::npos);
+        assert(!std::filesystem::exists(sdmc / "switch/Demo/Demo.nro"));
+        kaiupdater::TransactionInstaller probe(sdmc);
+        assert(probe.has_unresolved_journal());
+        const auto [outcome, unresolved] = fresh_recover(sdmc);
+        assert(!outcome.recovery_required && !unresolved);
+        assert(disk_hash(sdmc / "switch/Demo/Demo.nro") == old_hash);
+        assert(read_text(sdmc / "config/kaiupdater/state.json").find(marker) != std::string::npos);
+    }
+
+    {
+        const auto sdmc = root / "backup";
+        prepare(sdmc);
+        expect_crash(self, "backup", sdmc);
+        const auto journal = sdmc / "config/kaiupdater/journal.json";
+        assert(read_text(journal).find("prepared") != std::string::npos);
+        assert(!std::filesystem::exists(sdmc / "switch/Demo/Demo.nro"));
+        bool saw_backup = false;
+        for (const auto& ent : std::filesystem::directory_iterator(sdmc / "config/kaiupdater/tmp")) {
+            if (ent.path().filename().string().find("_backup.bak") != std::string::npos) {
+                saw_backup = true;
+                assert(disk_hash(ent.path()) == old_hash);
+            }
+        }
+        assert(saw_backup);
+        const auto [outcome, unresolved] = fresh_recover(sdmc);
+        assert(!outcome.recovery_required && !unresolved);
+        assert(disk_hash(sdmc / "switch/Demo/Demo.nro") == old_hash);
+        assert(read_text(sdmc / "config/kaiupdater/state.json").find(marker) != std::string::npos);
+    }
+
+    {
+        const auto sdmc = root / "promote";
+        prepare(sdmc);
+        expect_crash(self, "promote", sdmc);
+        assert(read_text(sdmc / "config/kaiupdater/journal.json").find("promoting") != std::string::npos);
+        assert(disk_hash(sdmc / "switch/Demo/Demo.nro") == new_hash);
+        const auto [outcome, unresolved] = fresh_recover(sdmc);
+        assert(!outcome.recovery_required && !unresolved);
+        assert(disk_hash(sdmc / "switch/Demo/Demo.nro") == new_hash);
+        kaiupdater::InstallStateStore reloaded;
+        std::string err;
+        assert(reloaded.load(sdmc / "config/kaiupdater/state.json", err));
+        const auto rec = reloaded.find(entry.id);
+        assert(rec.has_value() && rec->installed_sha256 == new_hash);
+        assert(reloaded.find("owner/other|switch/Other/Other.nro").has_value());
+    }
+
+    {
+        const auto sdmc = root / "state";
+        prepare(sdmc);
+        expect_crash(self, "state-metadata", sdmc);
+        const auto state_path = sdmc / "config/kaiupdater/state.json";
+        assert(!std::filesystem::exists(state_path));
+        assert(read_text(std::filesystem::path(state_path.string() + ".prev")).find(marker) != std::string::npos);
+        assert(std::filesystem::exists(std::filesystem::path(state_path.string() + ".tmp")));
+        assert(read_text(sdmc / "config/kaiupdater/journal.json").find("promoted") != std::string::npos);
+        assert(disk_hash(sdmc / "switch/Demo/Demo.nro") == new_hash);
+        const auto [outcome, unresolved] = fresh_recover(sdmc);
+        assert(!outcome.recovery_required && !unresolved);
+        assert(disk_hash(sdmc / "switch/Demo/Demo.nro") == new_hash);
+        const std::string saved = read_text(state_path);
+        assert(saved.find(marker) != std::string::npos);
+        assert(saved.find(new_hash) != std::string::npos);
+        assert(!std::filesystem::exists(std::filesystem::path(state_path.string() + ".prev")));
+        assert(!std::filesystem::exists(std::filesystem::path(state_path.string() + ".tmp")));
+    }
+
+    {
+        const auto sdmc = root / "cleanup";
+        prepare(sdmc);
+        expect_crash(self, "cleanup", sdmc);
+        assert(read_text(sdmc / "config/kaiupdater/journal.json").find("committed") != std::string::npos);
+        assert(disk_hash(sdmc / "switch/Demo/Demo.nro") == new_hash);
+        bool saw_backup = false;
+        for (const auto& ent : std::filesystem::directory_iterator(sdmc / "config/kaiupdater/tmp")) {
+            if (ent.path().filename().string().find("_backup.bak") != std::string::npos) {
+                saw_backup = true;
+                assert(disk_hash(ent.path()) == old_hash);
+            }
+        }
+        assert(saw_backup);
+        const auto [outcome, unresolved] = fresh_recover(sdmc);
+        assert(!outcome.recovery_required && !unresolved);
+        assert(disk_hash(sdmc / "switch/Demo/Demo.nro") == new_hash);
+        assert(!std::filesystem::exists(sdmc / "config/kaiupdater/journal.json"));
+        assert(read_text(sdmc / "config/kaiupdater/state.json").find(marker) != std::string::npos);
+        saw_backup = false;
+        if (std::filesystem::exists(sdmc / "config/kaiupdater/tmp")) {
+            for (const auto& ent : std::filesystem::directory_iterator(sdmc / "config/kaiupdater/tmp")) {
+                if (ent.path().filename().string().find("_backup.bak") != std::string::npos) {
+                    saw_backup = true;
+                }
+            }
+        }
+        assert(!saw_backup);
+    }
+
+    std::filesystem::remove_all(root);
+}
+
+class QuietHttp final : public kaiupdater::HttpClient {
+public:
+    kaiupdater::HttpResponse get(const kaiupdater::HttpRequest&, const std::atomic<bool>*) override {
+        kaiupdater::HttpResponse response;
+        response.status_code = 500;
+        return response;
+    }
+    bool download_to_file(const kaiupdater::HttpRequest&,
+                          const std::filesystem::path&,
+                          kaiupdater::DownloadProgressFn,
+                          const std::atomic<bool>*,
+                          kaiupdater::HttpResponse& out_response) override {
+        out_response.status_code = 500;
+        return false;
+    }
+};
+
+kaiupdater::WorkerEvent load_inventory(kaiupdater::AsyncWorker& worker) {
+    worker.start_load_inventory();
+    std::vector<kaiupdater::WorkerEvent> events;
+    for (int i = 0; i < 200 && events.empty(); ++i) {
+        worker.poll_events(events);
+        if (events.empty()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
+    assert(!events.empty());
+    return events.front();
+}
+
+void test_recovery_required_does_not_overwrite_state() {
+    const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "kaiupdater_test_state_guard";
+    std::filesystem::remove_all(tmp);
+    const std::filesystem::path sdmc = tmp / "sdmc";
+    const auto nro = make_nro_bytes("0.1.0");
+    const auto changed = make_nro_bytes("0.9.0");
+    const std::filesystem::path nro_path = sdmc / "switch/Demo/Demo.nro";
+    write_bytes(nro_path, nro);
+    write_text(sdmc / "config/kaiupdater/repos.json",
+               R"({"apps":[{"name":"Demo","repo":"owner/demo","asset":"Demo.nro","target":"sdmc:/switch/Demo/Demo.nro"}]})");
+    const std::string hash = kaiupdater::sha256_hex(nro);
+    const std::string state_body =
+        std::string("{\"schema_version\":1,\"records\":{\"owner/demo|switch/Demo/Demo.nro\":{") +
+        "\"repo\":\"owner/demo\",\"target_path\":\"switch/Demo/Demo.nro\",\"release_id\":3," +
+        "\"release_tag\":\"v0.1.0\",\"asset_id\":4,\"asset_name\":\"Demo.nro\"," +
+        "\"installed_sha256\":\"" + hash + "\",\"installed_at\":5," +
+        "\"installed_paths\":[\"switch/Demo/Demo.nro\"]}}}";
+    const auto state_path = sdmc / "config/kaiupdater/state.json";
+    write_text(state_path, state_body);
+
+    {
+        write_text(state_path, "{not-json");
+        const std::string before = read_text(state_path);
+        QuietHttp http;
+        kaiupdater::AsyncWorker worker(http, sdmc);
+        const auto ev = load_inventory(worker);
+        assert(ev.recovery_required);
+        assert(ev.text.find("state") != std::string::npos);
+        assert(read_text(state_path) == before);
+    }
+
+    {
+        write_text(state_path, state_body);
+        write_bytes(nro_path, changed);
+        write_text(sdmc / "config/kaiupdater/journal.json", "{");
+        QuietHttp http;
+        kaiupdater::AsyncWorker worker(http, sdmc);
+        const auto ev = load_inventory(worker);
+        assert(ev.recovery_required);
+        assert(read_text(state_path).find(hash) != std::string::npos);
+        assert(std::filesystem::exists(sdmc / "config/kaiupdater/journal.json"));
+    }
+
+    std::filesystem::remove_all(tmp);
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 4 && std::string(argv[1]) == "--crash-worker") {
+        return crash_worker_entry(argv[2], argv[3]);
+    }
     test_write_ahead_fault_boundaries_and_idempotent_recovery();
     test_fs_fault_hooks_and_corrupt_journal();
     test_safety_rejections_and_cancellation();
+    test_metadata_reconcile_and_state_preservation();
+    test_recovery_conflict_path_and_cleanup();
+    test_subprocess_fat_crash_recovery(argv[0]);
+    test_recovery_required_does_not_overwrite_state();
     return 0;
 }

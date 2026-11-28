@@ -6,6 +6,7 @@
 
 #include "kaiupdater/fs_utils.hpp"
 
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -16,6 +17,31 @@
 namespace kaiupdater {
 
 namespace {
+
+std::atomic<bool> g_force_fat_replace{false};
+
+constexpr std::size_t kCrashTextLen = 96;
+char g_crash_stage[kCrashTextLen] = {};
+char g_crash_path_filter[kCrashTextLen] = {};
+std::atomic<int> g_crash_occurrence{0};
+std::atomic<int> g_crash_seen{0};
+std::atomic<int> g_crash_enabled{0};
+
+std::filesystem::path with_suffix(const std::filesystem::path& path, std::string_view suffix) {
+    std::filesystem::path out = path;
+    out += std::string(suffix);
+    return out;
+}
+
+bool probe_exists(const std::filesystem::path& path, bool& out_exists, std::string& out_error) {
+    std::error_code ec;
+    out_exists = std::filesystem::exists(path, ec);
+    if (ec) {
+        out_error = "Failed probing " + path.string() + ": " + ec.message();
+        return false;
+    }
+    return true;
+}
 
 bool check_hook(const FsFaultHook& hook, std::string_view stage, std::string& out_error) {
     if (hook && !hook(stage)) {
@@ -138,6 +164,137 @@ bool rename_or_copy(const std::filesystem::path& src,
 
 } // namespace
 
+void set_force_fat_style_replace(bool enabled) {
+    g_force_fat_replace.store(enabled, std::memory_order_release);
+}
+
+bool force_fat_style_replace() {
+    return g_force_fat_replace.load(std::memory_order_acquire);
+}
+
+void set_process_crash_stage(std::string_view stage,
+                             int occurrence,
+                             std::string_view path_filter) {
+    const auto copy_text = [](char* dest, std::string_view text) {
+        const std::size_t n = text.size() < (kCrashTextLen - 1) ? text.size() : (kCrashTextLen - 1);
+        if (n > 0) {
+            std::memcpy(dest, text.data(), n);
+        }
+        dest[n] = '\0';
+    };
+    g_crash_enabled.store(0, std::memory_order_release);
+    copy_text(g_crash_stage, stage);
+    copy_text(g_crash_path_filter, path_filter);
+    g_crash_seen.store(0, std::memory_order_release);
+    g_crash_occurrence.store(occurrence, std::memory_order_release);
+    if (!stage.empty() && occurrence > 0) {
+        g_crash_enabled.store(1, std::memory_order_release);
+    }
+}
+
+void crash_process_if_stage(std::string_view stage, const std::filesystem::path& path) {
+    if (g_crash_enabled.load(std::memory_order_acquire) == 0) {
+        return;
+    }
+    if (stage != std::string_view(g_crash_stage)) {
+        return;
+    }
+    if (g_crash_path_filter[0] != '\0') {
+        const std::string rendered = path.generic_string();
+        if (rendered.find(g_crash_path_filter) == std::string::npos) {
+            return;
+        }
+    }
+    const int seen = g_crash_seen.fetch_add(1, std::memory_order_acq_rel) + 1;
+    if (seen == g_crash_occurrence.load(std::memory_order_acquire)) {
+        _exit(kProcessCrashExitCode);
+    }
+}
+
+bool metadata_sidecar_exists(const std::filesystem::path& path) {
+    std::error_code ec;
+    return std::filesystem::exists(with_suffix(path, ".prev"), ec) ||
+           std::filesystem::exists(with_suffix(path, ".tmp"), ec) ||
+           static_cast<bool>(ec);
+}
+
+bool discard_metadata_predecessor(const std::filesystem::path& path, std::string& out_error) {
+    const std::filesystem::path prev = with_suffix(path, ".prev");
+    std::error_code ec;
+    if (!std::filesystem::exists(prev, ec)) {
+        if (ec) {
+            out_error = "Failed probing metadata predecessor: " + ec.message();
+            return false;
+        }
+        out_error.clear();
+        return true;
+    }
+    std::filesystem::remove(prev, ec);
+    if (ec || std::filesystem::exists(prev)) {
+        out_error = "Failed removing metadata predecessor " + prev.string() +
+                    (ec ? (": " + ec.message()) : "");
+        return false;
+    }
+    out_error.clear();
+    return true;
+}
+
+MetadataReconcileResult reconcile_metadata_file(const std::filesystem::path& path) {
+    MetadataReconcileResult out;
+    const std::filesystem::path prev = with_suffix(path, ".prev");
+    const std::filesystem::path tmp = with_suffix(path, ".tmp");
+    bool has_primary = false;
+    bool has_prev = false;
+    bool has_tmp = false;
+    if (!probe_exists(path, has_primary, out.error) ||
+        !probe_exists(prev, has_prev, out.error) ||
+        !probe_exists(tmp, has_tmp, out.error)) {
+        out.presence = MetadataPresence::Unresolved;
+        return out;
+    }
+
+    if (!has_primary && !has_prev && !has_tmp) {
+        out.presence = MetadataPresence::Absent;
+        return out;
+    }
+
+    // Rename onto the primary is the commit point. A crash after
+    // `primary → .prev` and before `.tmp → primary` leaves the previous
+    // bytes only in `.prev`. Restore them and drop the uncommitted temp.
+    if (!has_primary && has_prev) {
+        std::error_code ec;
+        std::filesystem::rename(prev, path, ec);
+        if (ec) {
+            out.presence = MetadataPresence::Unresolved;
+            out.error = "Failed restoring metadata from " + prev.string() + ": " + ec.message();
+            return out;
+        }
+        has_primary = true;
+        has_prev = false;
+    }
+
+    if (has_primary && has_tmp) {
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+        if (ec || std::filesystem::exists(tmp)) {
+            out.presence = MetadataPresence::Unresolved;
+            out.error = "Failed removing uncommitted metadata temp " + tmp.string();
+            return out;
+        }
+        has_tmp = false;
+    }
+
+    if (!has_primary && has_tmp) {
+        out.presence = MetadataPresence::Unresolved;
+        out.error = "Uncommitted metadata temp exists without a committed file: " + tmp.string();
+        return out;
+    }
+
+    out.presence = has_primary ? MetadataPresence::Ready : MetadataPresence::Absent;
+    out.error.clear();
+    return out;
+}
+
 bool read_file_bounded(const std::filesystem::path& path,
                        std::size_t max_bytes,
                        std::string& out_text,
@@ -181,9 +338,28 @@ bool write_file_atomic(const std::filesystem::path& path,
         }
     }
 
-    std::filesystem::path tmp = path;
-    tmp += ".tmp";
-    std::filesystem::remove(tmp, ec);
+    const std::filesystem::path tmp = with_suffix(path, ".tmp");
+    const std::filesystem::path prev = with_suffix(path, ".prev");
+    bool primary_exists = false;
+    bool prev_exists = false;
+    bool tmp_exists = false;
+    if (!probe_exists(path, primary_exists, out_error) ||
+        !probe_exists(prev, prev_exists, out_error) ||
+        !probe_exists(tmp, tmp_exists, out_error)) {
+        return false;
+    }
+    // Never destroy recovery metadata left by a crashed replace.
+    if (prev_exists || (!primary_exists && tmp_exists)) {
+        out_error = "Unresolved recovery metadata exists for " + path.string();
+        return false;
+    }
+    if (tmp_exists) {
+        std::filesystem::remove(tmp, ec);
+        if (ec || std::filesystem::exists(tmp)) {
+            out_error = "Failed clearing uncommitted temp file: " + tmp.string();
+            return false;
+        }
+    }
 
     std::FILE* fp = std::fopen(tmp.string().c_str(), "wb");
     if (!fp) {
@@ -205,30 +381,31 @@ bool write_file_atomic(const std::filesystem::path& path,
         std::filesystem::remove(tmp, ec);
         return false;
     }
+    crash_process_if_stage("write_before_swap", path);
 
-    // Attempt direct rename first (atomic overwrite on POSIX; succeeds on FAT when dst absent),
-    // unless a fault hook is active so tests can deterministically exercise .prev preservation.
-    std::error_code exists_ec;
-    if (!fault_hook || !std::filesystem::exists(path, exists_ec)) {
+    // POSIX rename replaces an existing destination atomically. FAT/exFAT
+    // refuses that overwrite, so tests can force the preserve-and-swap path.
+    const bool force_fat = primary_exists && (force_fat_style_replace() || static_cast<bool>(fault_hook));
+    if (!force_fat) {
         ec.clear();
         std::filesystem::rename(tmp, path, ec);
         if (!ec) {
             out_error.clear();
             return true;
         }
+        if (!primary_exists) {
+            const std::string rename_error = ec.message();
+            std::filesystem::remove(tmp, ec);
+            out_error = "Failed moving file into place: " + rename_error;
+            return false;
+        }
     }
 
-    // Destination may already exist on FAT/exFAT where rename refuses overwrite.
-    // Preserve destination into <path>.prev before replacing, and restore if swap fails.
-    if (!std::filesystem::exists(path, exists_ec)) {
+    if (!primary_exists) {
         std::filesystem::remove(tmp, ec);
-        out_error = "Failed moving file into place: " + ec.message();
+        out_error = "Failed moving file into place";
         return false;
     }
-
-    std::filesystem::path prev = path;
-    prev += ".prev";
-    std::filesystem::remove(prev, ec);
 
     ec.clear();
     std::filesystem::rename(path, prev, ec);
@@ -238,10 +415,16 @@ bool write_file_atomic(const std::filesystem::path& path,
         return false;
     }
 
+    // Process death here must leave `.prev` in place. Do not roll it back.
+    crash_process_if_stage("write_after_prev_backup", path);
+
     if (!check_hook(fault_hook, "write_after_prev_backup", out_error)) {
         std::error_code rb_ec;
         std::filesystem::rename(prev, path, rb_ec);
         std::filesystem::remove(tmp, ec);
+        if (rb_ec) {
+            out_error += " (failed restoring previous file: " + rb_ec.message() + ")";
+        }
         return false;
     }
 
@@ -260,7 +443,15 @@ bool write_file_atomic(const std::filesystem::path& path,
         return false;
     }
 
+    crash_process_if_stage("write_after_promote", path);
+
     std::filesystem::remove(prev, ec);
+    if (ec || std::filesystem::exists(prev)) {
+        // Primary already holds the new bytes. Report failure so the caller
+        // does not delete that primary while `.prev` could be restored later.
+        out_error = "Replaced file but failed removing predecessor " + prev.string();
+        return false;
+    }
     out_error.clear();
     return true;
 }
@@ -306,8 +497,19 @@ bool move_file_safe(const std::filesystem::path& src,
         return true;
     }
 
-    // Overwrite path: attempt POSIX atomic rename first unless fault hook forces backup path.
-    if (!fault_hook) {
+    const std::filesystem::path prev = with_suffix(dst, ".prev");
+    bool prev_exists = false;
+    if (!probe_exists(prev, prev_exists, out_error)) {
+        return false;
+    }
+    if (prev_exists) {
+        out_error = "Unresolved recovery metadata exists for " + dst.string();
+        return false;
+    }
+
+    // Overwrite path: attempt POSIX atomic rename first unless the FAT
+    // sequence is required (fault hook or forced non-overwriting replace).
+    if (!fault_hook && !force_fat_style_replace()) {
         ec.clear();
         std::filesystem::rename(src, dst, ec);
         if (!ec) {
@@ -316,15 +518,14 @@ bool move_file_safe(const std::filesystem::path& src,
         }
     }
 
-    std::filesystem::path prev = dst;
-    prev += ".prev";
-    std::filesystem::remove(prev, ec);
     ec.clear();
     std::filesystem::rename(dst, prev, ec);
     if (ec) {
         out_error = "Failed preserving destination before overwrite: " + ec.message();
         return false;
     }
+
+    crash_process_if_stage("move_after_prev_backup", dst);
 
     if (!check_hook(fault_hook, "move_after_prev_backup", out_error) ||
         !rename_or_copy(src, dst, out_error)) {

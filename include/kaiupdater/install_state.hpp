@@ -33,6 +33,8 @@ public:
     std::optional<InstallationRecord> find(const std::string& repo_id) const;
     void upsert(InstallationRecord record);
     void remove(const std::string& repo_id);
+    /// Copies records from `other` that this store does not already contain.
+    void merge_missing_from(const InstallStateStore& other);
 
     std::size_t size() const { return records_.size(); }
 
