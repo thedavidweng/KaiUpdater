@@ -8,6 +8,7 @@
 
 #include "kaiupdater/async_worker.hpp"
 #include "kaiupdater/sha256.hpp"
+#include "kaiupdater/ui_layout.hpp"
 #include "kaiupdater/updater_shell.hpp"
 
 namespace {
@@ -317,11 +318,57 @@ void test_async_worker_end_to_end() {
     std::filesystem::remove_all(tmp);
 }
 
+void test_ui_layout_geometry() {
+    auto inside = [](const kaiupdater::Rect& inner, const kaiupdater::Rect& outer) {
+        return inner.x >= outer.x && inner.y >= outer.y &&
+               inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
+    };
+    for (const auto& [w, h] : {std::pair{1920u, 1080u}, std::pair{1280u, 720u}, std::pair{3840u, 2160u}}) {
+        const kaiupdater::UiLayout l = kaiupdater::compute_ui_layout(w, h);
+        assert(l.visible_rows >= 1);
+        assert(inside(l.row_rect(l.visible_rows - 1), l.list_area));
+        assert(l.sidebar.x + l.sidebar.w <= l.list_area.x);
+        assert(l.list_area.y + l.list_area.h <= l.footer.y);
+        assert(inside(l.banner, l.sidebar));
+        assert(inside(l.modal_cancel_btn, l.modal_box) && inside(l.modal_confirm_btn, l.modal_box));
+        assert(l.modal_cancel_btn.x + l.modal_cancel_btn.w <= l.modal_confirm_btn.x);
+        assert(inside(l.notes_close_btn, l.notes_box));
+        assert(l.notes_box.y >= 0 && l.notes_box.y + l.notes_box.h <= static_cast<int>(h));
+    }
+}
+
+void test_release_notes_touch_close() {
+    MockWorker worker;
+    kaiupdater::UpdaterController ctrl(worker);
+    kaiupdater::WorkerEvent inv;
+    inv.kind = kaiupdater::WorkerEvent::Kind::InventoryLoaded;
+    inv.ok = true;
+    inv.apps = {make_item("AppA", "0.1.0", "v0.2.0", kaiupdater::UpdateStatus::UpdateAvailable)};
+    worker.queued.push_back(inv);
+    bool exit_req = false;
+    (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
+
+    kaiupdater::InputSnapshot r;
+    r.r_held = true;
+    (void)ctrl.step(r, exit_req);
+    (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
+    assert(ctrl.view().modal == kaiupdater::ModalKind::ReleaseNotes);
+
+    const kaiupdater::UiLayout l = kaiupdater::compute_ui_layout(1920, 1080);
+    kaiupdater::InputSnapshot touch;
+    touch.touch = {true, l.notes_close_btn.x + l.notes_close_btn.w / 2, l.notes_close_btn.y + l.notes_close_btn.h / 2};
+    (void)ctrl.step(touch, exit_req);
+    (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
+    assert(ctrl.view().modal == kaiupdater::ModalKind::None);
+}
+
 } // namespace
 
 int main() {
     test_controller_flow();
     test_recovery_block_and_unverified_disclosure();
     test_async_worker_end_to_end();
+    test_ui_layout_geometry();
+    test_release_notes_touch_close();
     return 0;
 }

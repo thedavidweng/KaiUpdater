@@ -14,7 +14,7 @@ std::string format_rate_limit(const RateLimitInfo& rl) {
     if (rl.limit <= 0 || rl.remaining < 0) {
         return {};
     }
-    return "API " + std::to_string(rl.remaining) + "/" + std::to_string(rl.limit);
+    return std::to_string(rl.remaining) + " / " + std::to_string(rl.limit) + " left";
 }
 
 } // namespace

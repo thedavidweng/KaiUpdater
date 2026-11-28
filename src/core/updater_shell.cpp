@@ -56,7 +56,7 @@ UpdaterController::UpdaterController(WorkerBackend& worker,
     view_.network_connected = network_connected;
     view_.banner = "Loading local inventory...";
     view_.busy = true;
-    const UiLayout layout = compute_ui_layout(viewport_w, viewport_h, true);
+    const UiLayout layout = compute_ui_layout(viewport_w, viewport_h);
     view_.visible_rows = layout.visible_rows;
     worker_.start_load_inventory();
 }
@@ -64,7 +64,7 @@ UpdaterController::UpdaterController(WorkerBackend& worker,
 void UpdaterController::set_viewport(std::uint32_t w, std::uint32_t h) {
     view_.viewport_w = w;
     view_.viewport_h = h;
-    const UiLayout layout = compute_ui_layout(w, h, !view_.banner.empty());
+    const UiLayout layout = compute_ui_layout(w, h);
     view_.visible_rows = layout.visible_rows;
     ensure_selection_visible();
 }
@@ -451,7 +451,7 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
                 }
                 dirty = true;
             } else if (touch_tap) {
-                const UiLayout layout = compute_ui_layout(view_.viewport_w, view_.viewport_h, !view_.banner.empty());
+                const UiLayout layout = compute_ui_layout(view_.viewport_w, view_.viewport_h);
                 if (layout.modal_confirm_btn.contains(tap_x, tap_y)) {
                     confirm_pending_action();
                     dirty = true;
@@ -473,8 +473,8 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
                 dirty = true;
             }
             if (b_down || l_down || r_down ||
-                (touch_tap && compute_ui_layout(view_.viewport_w, view_.viewport_h, !view_.banner.empty())
-                                  .modal_close_btn.contains(tap_x, tap_y))) {
+                (touch_tap && compute_ui_layout(view_.viewport_w, view_.viewport_h)
+                                  .notes_close_btn.contains(tap_x, tap_y))) {
                 view_.modal = ModalKind::None;
                 dirty = true;
             }
@@ -482,7 +482,7 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
         }
         // ModalKind::Error
         if (b_down || a_down ||
-            (touch_tap && compute_ui_layout(view_.viewport_w, view_.viewport_h, !view_.banner.empty())
+            (touch_tap && compute_ui_layout(view_.viewport_w, view_.viewport_h)
                               .modal_close_btn.contains(tap_x, tap_y))) {
             view_.modal = ModalKind::None;
             dirty = true;
@@ -530,7 +530,7 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
     }
 
     if (touch_tap && !view_.rows.empty()) {
-        const UiLayout layout = compute_ui_layout(view_.viewport_w, view_.viewport_h, !view_.banner.empty());
+        const UiLayout layout = compute_ui_layout(view_.viewport_w, view_.viewport_h);
         for (std::size_t vi = 0; vi < layout.visible_rows; ++vi) {
             const std::size_t idx = view_.scroll_offset + vi;
             if (idx >= view_.rows.size()) break;

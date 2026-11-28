@@ -5,7 +5,7 @@
 
 ## Context
 
-KaiUpdater presents an `hbmenu`-aligned controller-native homebrew updater UI: an application list with embedded 256×256 `.nro` icons, update status badges, release notes pane, progress indicator, confirmation modal, and Nintendo button hints.
+KaiUpdater presents a controller-native homebrew updater UI styled after Horizon System Settings and shared with `KaiLocale` (Basic Black / Basic White color sets, settings sidebar, ruled list with a rounded focus frame, centered dialogs, round button-glyph footer hints): an application list with embedded 256×256 `.nro` icons, update status labels, release notes dialog, progress indicator, and confirmation dialogs.
 
 Evaluated Switch 2 rendering paths against `libounce` (`20261127-1`) and `devkitpro/devkita64:20260219`:
 1. **`libounce` linear `Framebuffer` + `switch-freetype` + `pl:u` shared fonts + `switch-libjpeg-turbo`** (proven in `KaiLocale`).

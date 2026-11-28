@@ -42,6 +42,27 @@ struct RgbaColor {
     }
 };
 
+/// Colors follow the Horizon (Switch System Settings) Basic Black and Basic White color sets.
+struct ThemePalette {
+    RgbaColor background;
+    RgbaColor sidebar;
+    RgbaColor header_rule;
+    RgbaColor list_rule;
+    RgbaColor text_primary;
+    RgbaColor text_secondary;
+    RgbaColor text_faint;
+    RgbaColor accent;
+    RgbaColor highlight;
+    RgbaColor highlight_bg;
+    RgbaColor highlight_shadow;
+    RgbaColor dialog_bg;
+    RgbaColor modal_scrim;
+    RgbaColor warning;
+    RgbaColor error;
+    RgbaColor glyph_bg;
+    RgbaColor glyph_fg;
+};
+
 struct RenderSurface {
     std::uint8_t* buffer = nullptr;
     std::uint32_t stride = 0;
@@ -49,6 +70,7 @@ struct RenderSurface {
     std::uint32_t height = 0;
 };
 
+/// Renders Horizon System Settings-styled KaiUpdater screens into a linear RGBA8 Framebuffer using FreeType + HarfBuzz.
 class FramebufferRenderer {
 public:
     ~FramebufferRenderer();
@@ -68,6 +90,20 @@ private:
         int y_offset = 0;
     };
 
+    struct DialogItem {
+        enum class Kind { Icon, Title, Note, Progress, Gap };
+        Kind kind = Kind::Gap;
+        std::string text;
+        RgbaColor color{};
+        char symbol = 0;
+        int gap = 0;
+    };
+
+    struct Hint {
+        char key = 0;
+        std::string label;
+    };
+
     bool has_any_face() const;
     FT_Face find_face_for_cp(std::uint32_t cp, FontSlot& out_slot) const;
     std::vector<ShapedGlyph> shape_text(std::string_view text, int pixel_size) const;
@@ -79,12 +115,38 @@ private:
                    std::string_view text,
                    RgbaColor color,
                    int max_width = 0) const;
+    void draw_text_centered(const RenderSurface& surface,
+                            int center_x,
+                            int baseline_y,
+                            int pixel_size,
+                            std::string_view text,
+                            RgbaColor color,
+                            int max_width) const;
     std::vector<std::string> wrap_text(std::string_view text, int pixel_size, int max_width) const;
 
+    void draw_key_glyph(const RenderSurface& surface, int x, int cy, int diameter, char key, const ThemePalette& pal) const;
+    int key_glyph_width(char key, int diameter) const;
+    void draw_hints(const RenderSurface& surface, const Rect& footer, const std::vector<Hint>& hints, const ThemePalette& pal) const;
+    void draw_dialog_content(const RenderSurface& surface,
+                             const Rect& area,
+                             const std::vector<DialogItem>& items,
+                             const ThemePalette& pal,
+                             RgbaColor surface_color,
+                             float progress) const;
+    void draw_dialog_frame(const RenderSurface& surface, const Rect& box, const ThemePalette& pal) const;
+    void draw_dialog_button(const RenderSurface& surface,
+                            const Rect& rect,
+                            std::string_view label,
+                            bool focused,
+                            const ThemePalette& pal) const;
+
+    void render_header(const RenderSurface& surface, const UpdaterView& view, const ThemePalette& pal, const UiLayout& lay) const;
+    void render_sidebar(const RenderSurface& surface, const UpdaterView& view, const ThemePalette& pal, const UiLayout& lay) const;
+    void render_list(const RenderSurface& surface, const UpdaterView& view, const ThemePalette& pal, const UiLayout& lay) const;
+    void render_footer(const RenderSurface& surface, const UpdaterView& view, const ThemePalette& pal, const UiLayout& lay) const;
+    void render_modal(const RenderSurface& surface, const UpdaterView& view, const ThemePalette& pal, const UiLayout& lay) const;
+    void render_release_notes(const RenderSurface& surface, const UpdaterView& view, const ThemePalette& pal, const UiLayout& lay) const;
     void render_init_error(const RenderSurface& surface, const UpdaterView& view) const;
-    void render_modal(const RenderSurface& surface,
-                      const UiLayout& layout,
-                      const UpdaterView& view) const;
 
     std::uint32_t width_ = 1920;
     std::uint32_t height_ = 1080;

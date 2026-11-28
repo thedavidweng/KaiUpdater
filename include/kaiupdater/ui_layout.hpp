@@ -16,29 +16,38 @@ struct Rect {
     }
 };
 
+/// Horizon System Settings proportions authored at 1080p and scaled to the active viewport.
 struct UiLayout {
     Rect header;
+    Rect sidebar;
+    Rect sidebar_tab;
     Rect banner;
+    Rect section_header;
     Rect list_area;
-    int row_height = 88;
-    int row_gap = 10;
-    std::size_t visible_rows = 7;
+    Rect scrollbar_track;
     Rect footer;
+    int row_height = 110;
+    std::size_t visible_rows = 6;
     Rect modal_box;
     Rect modal_confirm_btn;
     Rect modal_cancel_btn;
     Rect modal_close_btn;
+    Rect notes_box;
+    Rect notes_close_btn;
 
     Rect row_rect(std::size_t visible_idx) const {
         return Rect{
             list_area.x,
-            list_area.y + static_cast<int>(visible_idx) * (row_height + row_gap),
+            list_area.y + static_cast<int>(visible_idx) * row_height,
             list_area.w,
             row_height,
         };
     }
 };
 
-UiLayout compute_ui_layout(std::uint32_t width, std::uint32_t height, bool has_banner);
+/// Scales a 1080p-authored pixel value proportionally for the active viewport height (clamped >= 1).
+int scale_px(int px, std::uint32_t viewport_height);
+
+UiLayout compute_ui_layout(std::uint32_t width, std::uint32_t height);
 
 } // namespace kaiupdater
