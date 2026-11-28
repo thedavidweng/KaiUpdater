@@ -25,6 +25,9 @@ jobs:
       - name: Run deterministic host tests
         run: make host-test
 
+      - name: Build and verify nro-inspect host CLI
+        run: make nro-inspect && python3 tests/test_nro_inspect.py
+
       - name: Run ASan, UBSan, and TSan host checks
         run: make host-test-sanitizers
 

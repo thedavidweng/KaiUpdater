@@ -1,6 +1,8 @@
 #include <cassert>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <tuple>
 #include <vector>
 
 #include "kaiupdater/nro_parser.hpp"
@@ -110,46 +112,142 @@ void test_sha256() {
     assert(!kaiupdater::parse_checksum_manifest(sums, "Missing.nro").has_value());
 }
 
+auto metadata_fields(const kaiupdater::NroMetadata& meta) {
+    return std::tie(meta.valid_nro, meta.valid_aset, meta.valid_nacp, meta.platform,
+                    meta.abi_revision, meta.nro_size, meta.file_size, meta.icon_offset,
+                    meta.icon_size, meta.title, meta.author, meta.display_version,
+                    meta.error, meta.error_code, meta.oun0_version, meta.nacp_lang_slot,
+                    meta.normalized_title, meta.normalized_author);
+}
+
 void test_nro_parser() {
-    const auto ns2 = build_synthetic_nro(2, "KaiTest", "thedavidweng", "0.2.6");
-    const auto m2 = kaiupdater::parse_nro_memory(ns2);
+    using enum kaiupdater::NroParseErrorCode;
+    using kaiupdater::NroPlatformTarget;
+
+    const auto fixture_dir = std::filesystem::temp_directory_path() / "kaiupdater_nro_parser";
+    std::filesystem::create_directories(fixture_dir);
+    const auto path = fixture_dir / "fixture.nro";
+    const auto check = [&path](const std::vector<std::uint8_t>& bytes,
+                              kaiupdater::NroParseErrorCode expected) {
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        file.close();
+        assert(file);
+
+        const auto memory = kaiupdater::parse_nro_memory(bytes);
+        const auto disk = kaiupdater::parse_nro_file(path);
+        assert(memory.error_code == expected);
+        assert(metadata_fields(disk) == metadata_fields(memory));
+        return memory;
+    };
+
+    auto ns2 = build_synthetic_nro(2, "", "", "0.2.6");
+    constexpr std::size_t extension = 0x80 + 0x1C;
+    constexpr std::size_t slot2 = 0x200 + 0x38 + 16 + 2 * 0x300;
+    constexpr char title[] = "  テスト  App \n";
+    constexpr char author[] = " Author  Name ";
+    std::memcpy(ns2.data() + slot2, title, sizeof(title));
+    std::memcpy(ns2.data() + slot2 + 0x200, author, sizeof(author));
+    // LNY2, EXT0, OUN0
+    std::memmove(ns2.data() + extension + 24, ns2.data() + extension + 12, 12);
+    write_le32(ns2, extension + 12, 0x30545845u); // EXT0
+    const auto m2 = check(ns2, None);
     assert(m2.valid_nro && m2.valid_aset && m2.valid_nacp);
-    assert(m2.platform == kaiupdater::NroPlatformTarget::Switch2);
-    assert(m2.abi_revision == 0x12345678u);
-    assert(m2.title == "KaiTest");
-    assert(m2.author == "thedavidweng");
+    assert(m2.platform == NroPlatformTarget::Switch2);
+    assert(m2.oun0_version == 1 && m2.abi_revision == 0x12345678u);
+    assert(m2.nacp_lang_slot == 2);
+    assert(m2.normalized_title == "テスト app");
+    assert(m2.normalized_author == "author name");
     assert(m2.display_version == "0.2.6");
     assert(m2.icon_size == 16);
+    assert(kaiupdater::normalize_nacp_identity("\x01\x7f \tA\t\r\nB \x7f") == "a b");
 
-    const auto ns1 = build_synthetic_nro(0, "LegacyApp", "dev", "1.0.0");
-    const auto m1 = kaiupdater::parse_nro_memory(ns1);
+    auto reordered = ns2; // OUN0, EXT0, LNY2
+    std::memcpy(reordered.data() + extension, ns2.data() + extension + 24, 12);
+    std::memcpy(reordered.data() + extension + 24, ns2.data() + extension, 12);
+    const auto after_oun0 = check(reordered, None);
+    assert(after_oun0.platform == NroPlatformTarget::Switch2);
+    assert(after_oun0.oun0_version == 1 && after_oun0.abi_revision == 0x12345678u);
+
+    for (const auto version : {0u, 17u}) {
+        write_le32(reordered, extension + 8, version);
+        const auto invalid_oun0 = check(reordered, None);
+        assert(invalid_oun0.platform == NroPlatformTarget::Unknown);
+        assert(invalid_oun0.oun0_version == 0 && invalid_oun0.abi_revision == 0x12345678u);
+    }
+    write_le32(reordered, extension, 0x30545865u); // eXT0 terminates the extension scan
+    const auto no_extensions = check(reordered, None);
+    assert(no_extensions.platform == NroPlatformTarget::Unknown && no_extensions.abi_revision == 0);
+
+    const auto m1 = check(build_synthetic_nro(1, "LegacyApp", "dev", "1.0.0"), None);
     assert(m1.valid_nro && m1.valid_nacp);
-    assert(m1.platform == kaiupdater::NroPlatformTarget::Unknown);
+    assert(m1.platform == NroPlatformTarget::Switch1 && m1.oun0_version == 1);
+    assert(m1.nacp_lang_slot == 0 && m1.title == "LegacyApp" && m1.author == "dev");
+    const auto unknown = check(build_synthetic_nro(0, "", "", "1.0.0"), None);
+    assert(unknown.valid_nro && unknown.valid_nacp && unknown.nacp_lang_slot == -1);
+    assert(unknown.platform == NroPlatformTarget::Unknown && unknown.oun0_version == 0);
 
-    // Malformed / truncated / out-of-range NRO structures
-    std::vector<std::uint8_t> bad(64, 0);
-    assert(!kaiupdater::parse_nro_memory(bad).valid_nro);
+    auto truncated = ns2;
+    truncated.resize(0x1FF);
+    assert(!check(truncated, InvalidNroSize).valid_nro);
+    truncated.resize(64);
+    assert(!check(truncated, TooSmall).valid_nro);
+    auto no_aset = ns2;
+    no_aset.resize(0x200);
+    const auto bare = check(no_aset, None);
+    assert(bare.valid_nro && !bare.valid_aset && !bare.valid_nacp);
+    no_aset.push_back('A');
+    assert(check(no_aset, InvalidAsetHeader).valid_nro);
 
-    // Bad mod_offset pointing outside nro_size
     auto bad_mod = ns2;
     write_le32(bad_mod, 4, 0x1F0);
-    assert(!kaiupdater::parse_nro_memory(bad_mod).valid_nro);
+    assert(!check(bad_mod, InvalidMod0Offset).valid_nro);
+    bad_mod = ns2;
+    write_le32(bad_mod, 0x80, 0);
+    assert(!check(bad_mod, InvalidMod0Header).valid_nro);
 
-    // Non-NRO0 segment out of bounds (text_offset + text_size > nro_size)
     auto bad_seg = ns2;
     write_le32(bad_seg, 0x20, 0x100);
     write_le32(bad_seg, 0x24, 0x180);
-    assert(!kaiupdater::parse_nro_memory(bad_seg).valid_nro);
+    assert(!check(bad_seg, InvalidSegmentBounds).valid_nro);
 
-    // Overlapping icon and NACP inside ASET
     auto bad_aset = ns2;
+    write_le32(bad_aset, 0x200, 0);
+    assert(!check(bad_aset, InvalidAsetHeader).valid_aset);
+    bad_aset = ns2;
     write_le64(bad_aset, 0x200 + 24, 0x38 + 4);
-    assert(!kaiupdater::parse_nro_memory(bad_aset).valid_aset);
+    assert(!check(bad_aset, InvalidAsetRanges).valid_aset);
 
-    // Truncated ASET NACP size (< 0x4000)
     auto bad_nacp = ns2;
     write_le64(bad_nacp, 0x200 + 32, 0x1000);
-    assert(!kaiupdater::parse_nro_memory(bad_nacp).valid_aset);
+    assert(!check(bad_nacp, InvalidAsetRanges).valid_aset);
+
+    std::filesystem::remove(path);
+    // A missing path has no memory equivalent. An empty byte span is truncated.
+    assert(kaiupdater::parse_nro_file(path).error_code == StatFailed);
+    assert(kaiupdater::parse_nro_memory({}).error_code == TooSmall);
+
+    constexpr std::uint32_t large_mod_offset = 0x80000000u;
+    constexpr std::uint32_t large_nro_size = large_mod_offset + 0x180;
+    write_le32(ns2, 4, large_mod_offset);
+    write_le32(ns2, 0x18, large_nro_size);
+    std::ofstream sparse(path, std::ios::binary);
+    sparse.write(reinterpret_cast<const char*>(ns2.data()), 0x80);
+    sparse.seekp(large_mod_offset);
+    sparse.write(reinterpret_cast<const char*>(ns2.data() + 0x80), 0x180);
+    sparse.write(reinterpret_cast<const char*>(ns2.data() + 0x200), ns2.size() - 0x200);
+    sparse.close();
+    assert(sparse);
+
+    const auto large = kaiupdater::parse_nro_file(path);
+    assert(large.error_code == None && large.platform == NroPlatformTarget::Switch2);
+    assert(large.valid_nro && large.valid_aset && large.valid_nacp && large.nacp_lang_slot == 2);
+    assert(large.icon_offset == static_cast<std::uint64_t>(large_nro_size) + 0x38);
+    std::vector<std::uint8_t> icon;
+    assert(kaiupdater::read_nro_icon_bytes(path, large, icon));
+    assert(icon.size() == 16 && icon[0] == 0xFF && icon[1] == 0xD8);
+    std::filesystem::remove(path);
+    std::filesystem::remove(fixture_dir);
 }
 
 void test_version() {

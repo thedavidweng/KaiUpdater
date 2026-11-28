@@ -1,9 +1,19 @@
+#define _FILE_OFFSET_BITS 64
+#if !defined(_WIN32) && !defined(__SWITCH__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "kaiupdater/nro_parser.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstdio>
-#include <cstring>
+#include <limits>
+#include <memory>
+
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__SWITCH__)
+#include <sys/types.h>
+#endif
 
 namespace kaiupdater {
 
@@ -69,6 +79,16 @@ bool validate_nro_segments(std::span<const std::uint8_t> hdr, std::uint32_t nro_
     return true;
 }
 
+bool is_plausible_mod0_extension_magic(std::uint32_t magic) {
+    for (unsigned shift = 0; shift < 32; shift += 8) {
+        const auto ch = (magic >> shift) & 0xFFu;
+        if (!(ch >= 'A' && ch <= 'Z') && !(ch >= '0' && ch <= '9')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool parse_mod0_span(std::span<const std::uint8_t> mod0, NroMetadata& meta) {
     if (mod0.size() < kMod0HeaderSize || read_le32(mod0, 0) != kMod0Magic) {
         return false;
@@ -81,18 +101,14 @@ bool parse_mod0_span(std::span<const std::uint8_t> mod0, NroMetadata& meta) {
         const std::uint32_t magic = read_le32(mod0, off);
         if (magic == kOun0Magic) {
             const std::uint32_t plat = read_le32(mod0, off + 4);
-            if (plat == 1) {
-                meta.platform = NroPlatformTarget::Switch1;
-            } else if (plat == 2) {
-                meta.platform = NroPlatformTarget::Switch2;
+            const std::uint32_t ver = read_le32(mod0, off + 8);
+            if (ver >= 1 && ver <= 16 && (plat == 1 || plat == 2)) {
+                meta.platform = plat == 1 ? NroPlatformTarget::Switch1 : NroPlatformTarget::Switch2;
+                meta.oun0_version = ver;
             }
-            break;
-        }
-        if (magic == kLny2Magic) {
+        } else if (magic == kLny2Magic) {
             meta.abi_revision = read_le32(mod0, off + 4);
-            continue;
-        }
-        if ((magic & 0x00FFFFFFu) != 0x00594E4Cu) { // "LNY"
+        } else if (!is_plausible_mod0_extension_magic(magic)) {
             break;
         }
     }
@@ -140,16 +156,16 @@ bool validate_aset_sections(std::span<const std::uint8_t> aset_hdr,
 }
 
 void parse_nacp_fields(std::span<const std::uint8_t> nacp, NroMetadata& meta) {
-    if (nacp.size() < kNacpMinSize) {
-        return;
-    }
     for (std::size_t i = 0; i < 16; ++i) {
         const std::size_t entry_off = i * 0x300u;
         const std::string name = read_cstr(nacp, entry_off, 0x200u);
         const std::string author = read_cstr(nacp, entry_off + 0x200u, 0x100u);
         if (!name.empty() || !author.empty()) {
+            meta.nacp_lang_slot = static_cast<int>(i);
             meta.title = name;
             meta.author = author;
+            meta.normalized_title = normalize_nacp_identity(name);
+            meta.normalized_author = normalize_nacp_identity(author);
             break;
         }
     }
@@ -157,169 +173,188 @@ void parse_nacp_fields(std::span<const std::uint8_t> nacp, NroMetadata& meta) {
     meta.valid_nacp = true;
 }
 
-} // namespace
+bool seek_file_u64(std::FILE* fp, std::uint64_t offset, std::uint64_t file_size) {
+#if defined(_WIN32)
+    using FileOffset = std::int64_t;
+    if (offset > file_size ||
+        offset > static_cast<std::uint64_t>(std::numeric_limits<FileOffset>::max())) {
+        return false;
+    }
+    return ::_fseeki64(fp, static_cast<FileOffset>(offset), SEEK_SET) == 0;
+#elif defined(__SWITCH__)
+    static_assert(sizeof(long) >= 8, "Switch 2 LP64 requires 64-bit long for std::fseek");
+    if (offset > file_size ||
+        offset > static_cast<std::uint64_t>(std::numeric_limits<long>::max())) {
+        return false;
+    }
+    return std::fseek(fp, static_cast<long>(offset), SEEK_SET) == 0;
+#else
+    static_assert(sizeof(off_t) >= 8, "64-bit off_t required");
+    if (offset > file_size ||
+        offset > static_cast<std::uint64_t>(std::numeric_limits<off_t>::max())) {
+        return false;
+    }
+    return ::fseeko(fp, static_cast<off_t>(offset), SEEK_SET) == 0;
+#endif
+}
 
-NroMetadata parse_nro_memory(std::span<const std::uint8_t> bytes) {
-    NroMetadata meta;
-    meta.file_size = bytes.size();
-    if (bytes.size() < kNroHeaderMinSize) {
-        meta.error = "File smaller than NRO header";
-        return meta;
+void set_error(NroMetadata& meta, NroParseErrorCode code, const char* message) {
+    meta.error_code = code;
+    meta.error = message;
+}
+
+template <typename Read>
+void parse_nro(Read read, NroMetadata& meta) {
+    using enum NroParseErrorCode;
+
+    if (meta.file_size < kNroHeaderMinSize) {
+        return set_error(meta, TooSmall, "File smaller than NRO header");
+    }
+    std::array<std::uint8_t, kNroHeaderMinSize> hdr;
+    if (!read(0, hdr)) {
+        return set_error(meta, ReadFailed, "Failed reading NRO header");
     }
 
-    const std::uint32_t mod_offset = read_le32(bytes, 4);
-    const std::uint32_t magic = read_le32(bytes, 0x10);
-    const std::uint32_t nro_size = read_le32(bytes, 0x18);
-    if (magic != kNroMagic) {
-        meta.error = "Missing NRO0 magic";
-        return meta;
+    const std::uint32_t nro_size = read_le32(hdr, 0x18);
+    if (read_le32(hdr, 0x10) != kNroMagic) {
+        return set_error(meta, MissingNroMagic, "Missing NRO0 magic");
     }
-    if (nro_size < kNroHeaderMinSize || nro_size > bytes.size()) {
-        meta.error = "Invalid NRO0 size";
-        return meta;
+    if (nro_size < kNroHeaderMinSize || nro_size > meta.file_size) {
+        return set_error(meta, InvalidNroSize, "Invalid NRO0 size");
     }
-    if (!validate_nro_segments(bytes.subspan(0, kNroHeaderMinSize), nro_size)) {
-        meta.error = "Invalid NRO0 segment bounds";
-        return meta;
+    if (!validate_nro_segments(hdr, nro_size)) {
+        return set_error(meta, InvalidSegmentBounds, "Invalid NRO0 segment bounds");
     }
+
+    const std::uint32_t mod_offset = read_le32(hdr, 4);
     if (mod_offset != 0) {
-        if (mod_offset >= nro_size || nro_size - mod_offset < kMod0HeaderSize ||
-            !parse_mod0_span(bytes.subspan(mod_offset, nro_size - mod_offset), meta)) {
-            meta.error = "Invalid MOD0 header";
-            return meta;
+        if (mod_offset >= nro_size || nro_size - mod_offset < kMod0HeaderSize) {
+            return set_error(meta, InvalidMod0Offset, "Invalid MOD0 offset");
+        }
+        std::array<std::uint8_t, kMod0HeaderSize + kMod0MaxExtensions * kMod0ExtensionSize> mod0;
+        const auto mod = std::span(mod0).first(std::min<std::size_t>(mod0.size(), nro_size - mod_offset));
+        if (!read(mod_offset, mod)) {
+            return set_error(meta, ReadFailed, "Failed reading MOD0 header");
+        }
+        if (!parse_mod0_span(mod, meta)) {
+            return set_error(meta, InvalidMod0Header, "Invalid MOD0 header");
         }
     }
 
     meta.valid_nro = true;
     meta.nro_size = nro_size;
 
-    if (bytes.size() - nro_size < kAsetHeaderSize) {
-        return meta;
+    const std::uint64_t aset_size = meta.file_size - nro_size;
+    if (aset_size == 0) {
+        return;
     }
-    const auto aset = bytes.subspan(nro_size);
-    const std::uint32_t aset_magic = read_le32(aset, 0);
-    const std::uint32_t aset_ver = read_le32(aset, 4);
-    if (aset_magic != kAsetMagic || aset_ver != 0) {
-        meta.error = "Invalid ASET header";
-        return meta;
+    std::array<std::uint8_t, kAsetHeaderSize> aset;
+    if (aset_size < aset.size()) {
+        return set_error(meta, InvalidAsetHeader, "Invalid ASET header");
+    }
+    if (!read(nro_size, aset)) {
+        return set_error(meta, ReadFailed, "Failed reading ASET header");
+    }
+    if (read_le32(aset, 0) != kAsetMagic || read_le32(aset, 4) != 0) {
+        return set_error(meta, InvalidAsetHeader, "Invalid ASET header");
     }
 
     std::uint64_t icon_off = 0, icon_sz = 0, nacp_off = 0, nacp_sz = 0;
-    if (!validate_aset_sections(aset.subspan(0, kAsetHeaderSize), aset.size(),
-                                icon_off, icon_sz, nacp_off, nacp_sz)) {
-        meta.error = "Invalid ASET section ranges";
-        return meta;
+    if (!validate_aset_sections(aset, aset_size, icon_off, icon_sz, nacp_off, nacp_sz)) {
+        return set_error(meta, InvalidAsetRanges, "Invalid ASET section ranges");
     }
 
     meta.valid_aset = true;
     if (icon_sz > 0) {
-        meta.icon_offset = static_cast<std::uint64_t>(nro_size) + icon_off;
+        meta.icon_offset = nro_size + icon_off;
         meta.icon_size = icon_sz;
     }
-    if (nacp_sz == kNacpMinSize) {
-        parse_nacp_fields(aset.subspan(static_cast<std::size_t>(nacp_off), kNacpMinSize), meta);
+    if (nacp_sz != 0) {
+        std::vector<std::uint8_t> nacp(kNacpMinSize);
+        if (!read(nro_size + nacp_off, nacp)) {
+            return set_error(meta, InvalidNacpRead, "Failed reading NACP data");
+        }
+        parse_nacp_fields(nacp, meta);
+    }
+}
+
+} // namespace
+
+const char* nro_parse_error_code_string(NroParseErrorCode code) {
+    using enum NroParseErrorCode;
+    switch (code) {
+        case None: return "none";
+        case StatFailed: return "stat_failed";
+        case OpenFailed: return "open_failed";
+        case ReadFailed: return "read_failed";
+        case TooSmall: return "too_small";
+        case MissingNroMagic: return "missing_nro_magic";
+        case InvalidNroSize: return "invalid_nro_size";
+        case InvalidSegmentBounds: return "invalid_segment_bounds";
+        case InvalidMod0Offset: return "invalid_mod0_offset";
+        case InvalidMod0Header: return "invalid_mod0_header";
+        case InvalidAsetHeader: return "invalid_aset_header";
+        case InvalidAsetRanges: return "invalid_aset_ranges";
+        case InvalidNacpRead: return "invalid_nacp_read";
+    }
+    return "unknown";
+}
+
+std::string normalize_nacp_identity(std::string_view raw) {
+    const auto trim_char = [](unsigned char ch) { return ch <= 0x20 || ch == 0x7F; };
+    while (!raw.empty() && trim_char(raw.front())) {
+        raw.remove_prefix(1);
+    }
+    while (!raw.empty() && trim_char(raw.back())) {
+        raw.remove_suffix(1);
     }
 
+    std::string normalized;
+    normalized.reserve(raw.size());
+    for (char ch : raw) {
+        if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+            if (normalized.back() != ' ') {
+                normalized.push_back(' ');
+            }
+        } else {
+            normalized.push_back(ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch);
+        }
+    }
+    return normalized;
+}
+
+NroMetadata parse_nro_memory(std::span<const std::uint8_t> bytes) {
+    NroMetadata meta;
+    meta.file_size = bytes.size();
+    parse_nro([bytes](std::uint64_t offset, std::span<std::uint8_t> out) {
+        const auto source = bytes.subspan(static_cast<std::size_t>(offset), out.size());
+        std::copy(source.begin(), source.end(), out.begin());
+        return true;
+    }, meta);
     return meta;
 }
 
 NroMetadata parse_nro_file(const std::filesystem::path& path) {
     NroMetadata meta;
     std::error_code ec;
-    const std::uint64_t total_size = std::filesystem::file_size(path, ec);
+    const auto file_size = std::filesystem::file_size(path, ec);
     if (ec) {
-        meta.error = "Unable to stat NRO file";
+        set_error(meta, NroParseErrorCode::StatFailed, "Unable to stat NRO file");
         return meta;
     }
-    meta.file_size = total_size;
-    if (total_size < kNroHeaderMinSize) {
-        meta.error = "File smaller than NRO header";
-        return meta;
-    }
+    meta.file_size = file_size;
 
-    std::FILE* fp = std::fopen(path.string().c_str(), "rb");
+    const std::unique_ptr<std::FILE, decltype(&std::fclose)> fp(
+        std::fopen(path.string().c_str(), "rb"), std::fclose);
     if (!fp) {
-        meta.error = "Unable to open NRO file";
+        set_error(meta, NroParseErrorCode::OpenFailed, "Unable to open NRO file");
         return meta;
     }
 
-    std::array<std::uint8_t, kNroHeaderMinSize> hdr{};
-    if (std::fread(hdr.data(), 1, hdr.size(), fp) != hdr.size()) {
-        std::fclose(fp);
-        meta.error = "Failed reading NRO header";
-        return meta;
-    }
-
-    const std::uint32_t mod_offset = read_le32(hdr, 4);
-    const std::uint32_t magic = read_le32(hdr, 0x10);
-    const std::uint32_t nro_size = read_le32(hdr, 0x18);
-    if (magic != kNroMagic) {
-        std::fclose(fp);
-        meta.error = "Missing NRO0 magic";
-        return meta;
-    }
-    if (nro_size < kNroHeaderMinSize || nro_size > total_size) {
-        std::fclose(fp);
-        meta.error = "Invalid NRO0 size";
-        return meta;
-    }
-    if (!validate_nro_segments(hdr, nro_size)) {
-        std::fclose(fp);
-        meta.error = "Invalid NRO0 segment bounds";
-        return meta;
-    }
-
-    if (mod_offset != 0) {
-        if (mod_offset >= nro_size || nro_size - mod_offset < kMod0HeaderSize) {
-            std::fclose(fp);
-            meta.error = "Invalid MOD0 offset";
-            return meta;
-        }
-        std::array<std::uint8_t, kMod0HeaderSize + kMod0MaxExtensions * kMod0ExtensionSize> mod0{};
-        const std::size_t to_read = std::min<std::size_t>(mod0.size(), nro_size - mod_offset);
-        if (std::fseek(fp, static_cast<long>(mod_offset), SEEK_SET) != 0 ||
-            std::fread(mod0.data(), 1, to_read, fp) != to_read ||
-            !parse_mod0_span(std::span<const std::uint8_t>(mod0.data(), to_read), meta)) {
-            std::fclose(fp);
-            meta.error = "Invalid MOD0 header";
-            return meta;
-        }
-    }
-
-    meta.valid_nro = true;
-    meta.nro_size = nro_size;
-
-    if (total_size - nro_size >= kAsetHeaderSize &&
-        std::fseek(fp, static_cast<long>(nro_size), SEEK_SET) == 0) {
-        std::array<std::uint8_t, kAsetHeaderSize> aset{};
-        if (std::fread(aset.data(), 1, aset.size(), fp) == aset.size() &&
-            read_le32(aset, 0) == kAsetMagic && read_le32(aset, 4) == 0) {
-            const std::uint64_t aset_avail = total_size - nro_size;
-            std::uint64_t icon_off = 0, icon_sz = 0, nacp_off = 0, nacp_sz = 0;
-            if (!validate_aset_sections(aset, aset_avail, icon_off, icon_sz, nacp_off, nacp_sz)) {
-                std::fclose(fp);
-                meta.error = "Invalid ASET section ranges";
-                return meta;
-            }
-            meta.valid_aset = true;
-            if (icon_sz > 0) {
-                meta.icon_offset = static_cast<std::uint64_t>(nro_size) + icon_off;
-                meta.icon_size = icon_sz;
-            }
-            if (nacp_sz == kNacpMinSize) {
-                std::vector<std::uint8_t> nacp_buf(kNacpMinSize);
-                const std::uint64_t abs_nacp = static_cast<std::uint64_t>(nro_size) + nacp_off;
-                if (std::fseek(fp, static_cast<long>(abs_nacp), SEEK_SET) == 0 &&
-                    std::fread(nacp_buf.data(), 1, kNacpMinSize, fp) == kNacpMinSize) {
-                    parse_nacp_fields(nacp_buf, meta);
-                }
-            }
-        } else if (read_le32(aset, 0) != kAsetMagic || read_le32(aset, 4) != 0) {
-            meta.error = "Invalid ASET header";
-        }
-    }
-
-    std::fclose(fp);
+    parse_nro([&](std::uint64_t offset, std::span<std::uint8_t> out) {
+        return seek_file_u64(fp.get(), offset, file_size) &&
+               std::fread(out.data(), 1, out.size(), fp.get()) == out.size();
+    }, meta);
     return meta;
 }
 
@@ -335,7 +370,7 @@ bool read_nro_icon_bytes(const std::filesystem::path& path,
     if (!fp) {
         return false;
     }
-    if (std::fseek(fp, static_cast<long>(meta.icon_offset), SEEK_SET) != 0) {
+    if (!seek_file_u64(fp, meta.icon_offset, meta.file_size)) {
         std::fclose(fp);
         return false;
     }

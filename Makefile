@@ -26,6 +26,7 @@ INCLUDES	:=	include src third_party/yyjson
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 
 .PHONY: all switch2 host-test host-test-sanitizers test docker-image docker-build audit release clean clean-host
+.PHONY: nro-inspect
 
 ifeq ($(strip $(DEVKITPRO)),)
 all: host-test
@@ -36,10 +37,19 @@ endif
 CORE_SRCS := $(wildcard src/core/*.cpp)
 TEST_SRCS := $(wildcard tests/test_*.cpp)
 YYJSON_OBJ := $(HOST_BUILD)/yyjson.o
+NRO_INSPECT_SRCS := tools/nro-inspect/main.cpp src/core/nro_parser.cpp src/core/sha256.cpp
 
-host-test:
-	@mkdir -p $(HOST_BUILD)/objs
+nro-inspect: $(HOST_BUILD)/nro-inspect
+
+$(HOST_BUILD)/nro-inspect: $(NRO_INSPECT_SRCS) include/kaiupdater/nro_parser.hpp include/kaiupdater/sha256.hpp $(YYJSON_OBJ) Makefile
+	$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson $(NRO_INSPECT_SRCS) $(YYJSON_OBJ) -o $@
+
+$(YYJSON_OBJ): third_party/yyjson/yyjson.c third_party/yyjson/yyjson.h Makefile
+	@mkdir -p $(HOST_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) -Wno-unused-const-variable -c third_party/yyjson/yyjson.c -o $(YYJSON_OBJ)
+
+host-test: nro-inspect
+	@mkdir -p $(HOST_BUILD)/objs
 	@pids=""; for src in $(CORE_SRCS); do \
 		obj=$(HOST_BUILD)/objs/$$(basename $$src .cpp).o; \
 		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson -c $$src -o $$obj & pids="$$pids $$!"; \
@@ -54,6 +64,7 @@ host-test:
 		echo "[host-test] Running $$bin"; \
 		$$bin || exit 1; \
 	done
+	python3 tests/test_nro_inspect.py $(HOST_BUILD)/nro-inspect
 
 host-test-sanitizers:
 	@mkdir -p $(HOST_BUILD)/objs_asan $(HOST_BUILD)/objs_tsan
