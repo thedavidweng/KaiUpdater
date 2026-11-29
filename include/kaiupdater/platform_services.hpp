@@ -88,6 +88,7 @@ enum class ModalKind {
     AssetPicker,
     Diagnostics,
     ReleaseNotes,
+    LoadingInventory,
     Progress,
     Error,
 };
@@ -132,6 +133,7 @@ struct UpdaterView {
 
 struct WorkerEvent {
     enum class Kind {
+        InventoryProgress,
         InventoryLoaded,
         CheckProgress,
         CheckFinished,

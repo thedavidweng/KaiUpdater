@@ -990,6 +990,9 @@ void FramebufferRenderer::render_footer(const RenderSurface& s,
     case ModalKind::Diagnostics:
         hints = {{'X', "Verify"}, {'B', "Close"}};
         break;
+    case ModalKind::LoadingInventory:
+        hints = {{'+', "Exit"}};
+        break;
     case ModalKind::Progress:
         hints = {{'B', "Cancel"}};
         break;
@@ -1097,17 +1100,19 @@ void FramebufferRenderer::render_modal(const RenderSurface& s,
         }
     };
 
-    if (view.modal == ModalKind::Progress) {
-        const float frac = view.progress_total > 0
-            ? static_cast<float>(view.progress_bytes) / static_cast<float>(view.progress_total)
-            : 0.f;
-        const std::string stats = format_bytes(view.progress_bytes) +
-            (view.progress_total > 0 ? (" / " + format_bytes(view.progress_total)) : "");
+    const bool loading = view.modal == ModalKind::LoadingInventory;
+    if (loading || view.modal == ModalKind::Progress) {
+        const auto completed = loading ? view.progress_step : view.progress_bytes;
+        const auto total = loading ? view.progress_steps : view.progress_total;
+        const float frac = total > 0 ? static_cast<float>(completed) / static_cast<float>(total) : 0.f;
         items.push_back({DialogItem::Kind::Title, view.modal_title, {}, 0, 0});
         items.push_back({DialogItem::Kind::Gap, {}, {}, 0, sc(36)});
         items.push_back({DialogItem::Kind::Progress, {}, {}, 0, 0});
         items.push_back({DialogItem::Kind::Gap, {}, {}, 0, sc(20)});
-        items.push_back({DialogItem::Kind::Note, stats, pal.text_primary, 0, 0});
+        if (!loading) {
+            const std::string stats = format_bytes(completed) + (total > 0 ? " / " + format_bytes(total) : "");
+            items.push_back({DialogItem::Kind::Note, stats, pal.text_primary, 0, 0});
+        }
         add_body(pal.text_secondary);
         draw_dialog_content(s, box, items, pal, pal.dialog_bg, frac);
         return;

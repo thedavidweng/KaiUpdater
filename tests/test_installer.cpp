@@ -794,15 +794,16 @@ public:
 
 kaiupdater::WorkerEvent load_inventory(kaiupdater::AsyncWorker& worker) {
     worker.start_load_inventory();
-    std::vector<kaiupdater::WorkerEvent> events;
-    for (int i = 0; i < 200 && events.empty(); ++i) {
+    for (int i = 0; i < 200; ++i) {
+        std::vector<kaiupdater::WorkerEvent> events;
         worker.poll_events(events);
-        if (events.empty()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        for (const auto& event : events) {
+            if (event.kind == kaiupdater::WorkerEvent::Kind::InventoryLoaded) return event;
         }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    assert(!events.empty());
-    return events.front();
+    assert(false && "inventory load timed out");
+    std::abort();
 }
 
 void test_recovery_required_does_not_overwrite_state() {

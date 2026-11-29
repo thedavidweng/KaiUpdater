@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <map>
 #include <set>
 
@@ -56,7 +57,8 @@ std::vector<LocalInventoryItem> discover_local_inventory(
     const std::filesystem::path& root, const std::filesystem::path& hash_cache_path,
     const SourceBindingStore& bindings, const CustomRepoStore& custom_repos,
     const InstallStateStore& state, std::string_view self_nro_rel_path,
-    bool force_rehash = false);
+    bool force_rehash = false,
+    const std::function<void(std::size_t, std::size_t)>& progress = {});
 
 const CatalogPackageRecord* find_catalog_package(const CatalogSnapshot* snapshot, std::string_view package_id);
 std::string_view catalog_nro_sha256(const CatalogPackageRecord& pkg);

@@ -69,7 +69,9 @@ UpdaterController::UpdaterController(WorkerBackend& worker,
     view_.viewport_h = viewport_h;
     view_.dark_theme = dark_theme;
     view_.network_connected = network_connected;
-    view_.banner = "Loading local inventory...";
+    view_.modal = ModalKind::LoadingInventory;
+    view_.modal_title = "Loading apps";
+    view_.modal_body = "Scanning the SD card";
     view_.busy = true;
     const UiLayout layout = compute_ui_layout(viewport_w, viewport_h);
     view_.visible_rows = layout.visible_rows;
@@ -169,7 +171,16 @@ bool UpdaterController::handle_worker_events() {
             if (view_.modal == ModalKind::Diagnostics) render_diagnostics_modal();
         }
         switch (ev.kind) {
+        case WorkerEvent::Kind::InventoryProgress:
+            if (view_.modal == ModalKind::LoadingInventory) {
+                view_.progress_step = ev.index;
+                view_.progress_steps = ev.total_count;
+                view_.modal_body = ev.text;
+            }
+            break;
+
         case WorkerEvent::Kind::InventoryLoaded:
+            if (view_.modal == ModalKind::LoadingInventory) close_modal();
             view_.busy = false;
             view_.recovery_required = ev.recovery_required;
             if (!ev.rate_limit_label.empty()) {
@@ -680,6 +691,7 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
     prev_touch_ = input.touch.active;
 
     if (view_.modal != ModalKind::None) {
+        if (view_.modal == ModalKind::LoadingInventory) return dirty;
         if (view_.modal == ModalKind::Progress) {
             if (b_down) {
                 worker_.request_cancel();
@@ -912,8 +924,8 @@ ShellOutcome AppShell::run() {
                                  platform_.viewport_height(),
                                  platform_.read_dark_theme(),
                                  network_ok && platform_.is_network_connected());
-    controller.set_kaihen_runtime(platform_.query_kaihen_runtime());
     platform_.render(controller.view());
+    controller.set_kaihen_runtime(platform_.query_kaihen_runtime());
 
     for (;;) {
         const InputSnapshot snap = platform_.poll_frame();

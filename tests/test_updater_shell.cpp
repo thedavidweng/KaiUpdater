@@ -80,6 +80,18 @@ void test_controller_flow() {
     kaiupdater::UpdaterController ctrl(worker);
     assert(worker.load_called);
     assert(ctrl.view().busy);
+    assert(ctrl.view().modal == kaiupdater::ModalKind::LoadingInventory);
+
+    kaiupdater::WorkerEvent progress;
+    progress.kind = kaiupdater::WorkerEvent::Kind::InventoryProgress;
+    progress.index = 2;
+    progress.total_count = 4;
+    progress.text = "Preparing app list";
+    worker.queued.push_back(progress);
+    bool exit_req = false;
+    assert(ctrl.step({}, exit_req));
+    assert(ctrl.view().progress_step == 2 && ctrl.view().progress_steps == 4);
+    assert(ctrl.view().modal_body == "Preparing app list");
 
     // Deliver InventoryLoaded with 2 apps
     kaiupdater::WorkerEvent inv;
@@ -91,9 +103,9 @@ void test_controller_flow() {
     };
     worker.queued.push_back(inv);
 
-    bool exit_req = false;
     assert(ctrl.step(kaiupdater::InputSnapshot{}, exit_req));
     assert(!ctrl.view().busy);
+    assert(ctrl.view().modal == kaiupdater::ModalKind::None);
     assert(ctrl.view().rows.size() == 2);
 
     // Held-button boundary reset suppresses A until released

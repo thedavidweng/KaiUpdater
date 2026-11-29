@@ -242,7 +242,7 @@ void AsyncWorker::handle_load_inventory() {
     (void)catalog_.load_best_available_snapshot();
     sources_loaded_ = load_sources(error);
     if (sources_loaded_) {
-        rebuild_inventory(false);
+        rebuild_inventory(false, false, {}, false, true);
     } else {
         apps_.clear();
         icons_.clear();
@@ -420,13 +420,28 @@ ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool che
 }
 
 void AsyncWorker::rebuild_inventory(bool check_custom, bool force_refresh, std::string_view custom_target,
-                                    bool force_rehash) {
+                                    bool force_rehash, bool report_loading) {
+    const auto report_progress = [&](std::size_t completed, std::size_t app_count, const char* phase) {
+        WorkerEvent progress;
+        progress.kind = WorkerEvent::Kind::InventoryProgress;
+        progress.index = completed;
+        progress.total_count = app_count * 2;
+        progress.text = phase;
+        push_event(std::move(progress));
+    };
+    std::function<void(std::size_t, std::size_t)> scan_progress;
+    if (report_loading) {
+        scan_progress = [&](std::size_t completed, std::size_t total) {
+            report_progress(completed, total, "Reading installed apps");
+        };
+    }
     const auto inventory = discover_local_inventory(sdmc_root_, config_path("local_hashes.json"),
                                                      bindings_, custom_repos_, state_, self_nro_rel_path_,
-                                                     force_rehash);
+                                                     force_rehash, scan_progress);
     apps_.clear();
     icons_.clear();
     std::unordered_map<std::string, ReleaseFetchResult> fetches;
+    if (report_loading) report_progress(inventory.size(), inventory.size(), "Preparing app list");
     for (const auto& local : inventory) {
         const bool check = check_custom && (custom_target.empty() || local.entry.canonical_target_rel == custom_target);
         apps_.push_back(plan_app(local, check, force_refresh, fetches));
@@ -437,6 +452,9 @@ void AsyncWorker::rebuild_inventory(bool check_custom, bool force_refresh, std::
             if (read_nro_icon_bytes(path, local.nro, jpeg)) icon = icon_decoder_(jpeg);
         }
         icons_.push_back(std::move(icon));
+        if (report_loading) {
+            report_progress(inventory.size() + icons_.size(), inventory.size(), "Preparing app list");
+        }
     }
 }
 

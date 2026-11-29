@@ -71,7 +71,8 @@ private:
     void handle_release_notes(std::size_t index);
     void handle_kaihen_diagnostics();
     void rebuild_inventory(bool check_custom, bool force_refresh = false,
-                           std::string_view custom_target = {}, bool force_rehash = false);
+                           std::string_view custom_target = {}, bool force_rehash = false,
+                           bool report_loading = false);
     void publish_inventory(WorkerEvent::Kind kind, bool ok, std::string text,
                            std::optional<std::size_t> focus_index = std::nullopt);
     ManagedAppStatus plan_app(const LocalInventoryItem& local, bool check_custom, bool force_refresh,
