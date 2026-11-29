@@ -7,6 +7,7 @@ cd "$ROOT_DIR"
 NRO_PATH="dist/sd/switch/KaiUpdater/KaiUpdater.nro"
 ELF_PATH="build/KaiUpdater.elf"
 MAP_PATH="build/KaiUpdater.map"
+CATALOG_PATH="catalog/v1/catalog.json"
 
 echo "[audit] Checking canonical SD layout..."
 test -f "$NRO_PATH" || { echo "FAIL: missing $NRO_PATH" >&2; exit 1; }
@@ -123,13 +124,15 @@ for path in paths:
     assert not m, f"Prohibited secret or personal path pattern {m.group(0)!r} found in {path}"
 PY
 
+python3 -m tools.catalog.schema_validator --catalog "$CATALOG_PATH"
+
 echo "[audit] Auditing ELF sections, NRO0/OUN0/ASET/NACP, and embedded 256x256 baseline JPEG icon..."
-python3 - "$NRO_PATH" "$ELF_PATH" "$MAP_PATH" << 'PY'
+python3 - "$NRO_PATH" "$ELF_PATH" "$CATALOG_PATH" << 'PY'
 import json as _json
 import struct
 import sys
 
-nro_path, elf_path, map_path = sys.argv[1:4]
+nro_path, elf_path, catalog_path = sys.argv[1:4]
 
 with open(elf_path, "rb") as f:
     elf = f.read()
@@ -161,6 +164,23 @@ for forbidden_sym in (
 ):
     assert forbidden_sym not in strtab_data, f"Forbidden symbol present in ELF: {forbidden_sym!r}"
 
+with open(catalog_path, "rb") as f:
+    catalog = f.read()
+symtab = next(h for h in sh_hdrs if read_cstr(shstrtab, h[0]) == ".symtab")
+assert read_cstr(shstrtab, sh_hdrs[symtab[6]][0]) == ".strtab", "Unexpected ELF symbol string table"
+catalog_symbols = {}
+for off in range(symtab[4], symtab[4] + symtab[5], symtab[9]):
+    name_offset, info, other, section, value, size = struct.unpack_from("<IBBHQQ", elf, off)
+    name = read_cstr(strtab_data, name_offset)
+    if name in ("catalog_json", "catalog_json_size"):
+        catalog_symbols[name] = (section, value)
+assert set(catalog_symbols) == {"catalog_json", "catalog_json_size"}, "Missing embedded catalog symbols"
+assert catalog_symbols["catalog_json_size"] == (0xfff1, len(catalog)), "Embedded ELF catalog size mismatch"
+section, address = catalog_symbols["catalog_json"]
+assert 0 < section < len(sh_hdrs), "Embedded catalog must point into an ELF section"
+offset = sh_hdrs[section][4] + address - sh_hdrs[section][3]
+assert elf[offset:offset + len(catalog)] == catalog, "ELF catalog bytes differ from baseline"
+
 with open(nro_path, "rb") as f:
     nro = f.read()
 
@@ -168,6 +188,7 @@ assert len(nro) >= 0x80, "NRO too small"
 unused, mod_offset = struct.unpack_from("<II", nro, 0)
 magic, unk1, nro_size, unk2 = struct.unpack_from("<IIII", nro, 0x10)
 assert magic == 0x304F524E, f"Bad NRO magic: {hex(magic)}"
+assert catalog in nro[:nro_size], "NRO catalog bytes differ from baseline"
 assert len(nro) > nro_size, f"Missing ASET section (len={len(nro)}, nro_size={nro_size})"
 
 assert mod_offset + 0x20 <= min(len(nro), 0x1000), f"Unexpected mod_offset: {hex(mod_offset)}"
@@ -217,6 +238,6 @@ while i < len(icon) - 1:
     i += seg_len
 assert sof == (0xC0, 256, 256, 3), f"Expected 256x256 baseline RGB JPEG (SOF0), got {sof}"
 
-print(f"[audit] PASS: NRO={len(nro)}B, ELF={len(elf)}B, OUN0(platform={oun_platform},ver={oun_version}), "
+print(f"[audit] PASS: NRO={len(nro)}B (embedded catalog={len(catalog)}B), ELF={len(elf)}B, OUN0(platform={oun_platform},ver={oun_version}), "
       f"NACP(title={title},author={author},version={version}), icon={sof[1]}x{sof[2]} baseline JPEG ({icon_size}B)")
 PY

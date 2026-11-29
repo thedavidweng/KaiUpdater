@@ -37,6 +37,8 @@ endif
 CORE_SRCS := $(wildcard src/core/*.cpp)
 TEST_SRCS := $(wildcard tests/test_*.cpp)
 YYJSON_OBJ := $(HOST_BUILD)/yyjson.o
+HOST_CATALOG_HEADER := $(HOST_BUILD)/catalog_json.h
+HOST_CATALOG_FLAGS := -I$(HOST_BUILD) -DKAIUPDATER_HOST_EMBEDDED_CATALOG=1
 NRO_INSPECT_SRCS := tools/nro-inspect/main.cpp src/core/nro_parser.cpp src/core/sha256.cpp
 
 nro-inspect: $(HOST_BUILD)/nro-inspect
@@ -52,11 +54,19 @@ host-test: host-test-native
 	python3 -m tools.catalog.schema_validator --check-repo-files --catalog catalog/v1/catalog.json
 	python3 -m unittest discover -s tests -p 'test_*.py'
 
-host-test-native: nro-inspect
+$(HOST_CATALOG_HEADER): catalog/v1/catalog.json Makefile
+	@mkdir -p $(HOST_BUILD)
+	@python3 -c 'from pathlib import Path; import sys; \
+	data = Path(sys.argv[1]).read_bytes(); \
+	header = "#pragma once\n#include <cstddef>\nstatic const unsigned char catalog_json[] = {\n"; \
+	rows = ",\n".join(", ".join(map(str, data[i:i+16])) for i in range(0, len(data), 16)); \
+	Path(sys.argv[2]).write_text(header + rows + "\n};\nstatic const std::size_t catalog_json_size = sizeof(catalog_json);\n")' $< $@
+
+host-test-native: nro-inspect $(HOST_CATALOG_HEADER)
 	@mkdir -p $(HOST_BUILD)/objs
 	@pids=""; for src in $(CORE_SRCS); do \
 		obj=$(HOST_BUILD)/objs/$$(basename $$src .cpp).o; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson -c $$src -o $$obj & pids="$$pids $$!"; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) -c $$src -o $$obj & pids="$$pids $$!"; \
 	done; for p in $$pids; do wait $$p || exit 1; done
 	@pids=""; for test_src in $(TEST_SRCS); do \
 		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp); \
@@ -70,12 +80,12 @@ host-test-native: nro-inspect
 	done
 	python3 tests/test_nro_inspect.py $(HOST_BUILD)/nro-inspect
 
-host-test-sanitizers:
+host-test-sanitizers: $(HOST_CATALOG_HEADER)
 	@mkdir -p $(HOST_BUILD)/objs_asan $(HOST_BUILD)/objs_tsan
 	$(HOST_CC) $(HOST_CFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wno-unused-const-variable -c third_party/yyjson/yyjson.c -o $(HOST_BUILD)/yyjson_asan.o
 	@pids=""; for src in $(CORE_SRCS); do \
 		obj=$(HOST_BUILD)/objs_asan/$$(basename $$src .cpp).o; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson -c $$src -o $$obj & pids="$$pids $$!"; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) -c $$src -o $$obj & pids="$$pids $$!"; \
 	done; for p in $$pids; do wait $$p || exit 1; done
 	@pids=""; for test_src in $(TEST_SRCS); do \
 		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp)_asan; \
@@ -90,7 +100,7 @@ host-test-sanitizers:
 	$(HOST_CC) $(HOST_CFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Wno-unused-const-variable -c third_party/yyjson/yyjson.c -o $(HOST_BUILD)/yyjson_tsan.o
 	@pids=""; for src in $(CORE_SRCS); do \
 		obj=$(HOST_BUILD)/objs_tsan/$$(basename $$src .cpp).o; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson -c $$src -o $$obj & pids="$$pids $$!"; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) -c $$src -o $$obj & pids="$$pids $$!"; \
 	done; for p in $$pids; do wait $$p || exit 1; done
 	@for test_src in tests/test_updater_shell.cpp tests/test_lifecycle.cpp; do \
 		if [ -f "$$test_src" ]; then \
@@ -142,7 +152,7 @@ include $(DEVKITPRO)/libounce/switch2_rules
 ARCH		:=	$(SWITCH2_CPU) -mtp=soft -fPIE
 
 export OUTPUT	:=	$(CURDIR)/$(TARGET)
-export VPATH	:=	$(foreach dir,$(SOURCES),$(TOPDIR)/$(dir)) $(TOPDIR)/assets/fonts
+export VPATH	:=	$(foreach dir,$(SOURCES),$(TOPDIR)/$(dir)) $(TOPDIR)/assets/fonts $(TOPDIR)/catalog/v1
 export DEPSDIR	:=	$(CURDIR)
 
 CPPFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(TOPDIR)/$(dir)/*.cpp)))
@@ -151,7 +161,7 @@ SFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(TOPDIR)/$(dir)/*.s)))
 TTFFILES	:=	$(notdir $(wildcard $(TOPDIR)/assets/fonts/*.ttf))
 
 export LD	:=	$(CXX)
-export OFILES_BIN	:=	$(TTFFILES:.ttf=.ttf.o)
+export OFILES_BIN	:=	$(TTFFILES:.ttf=.ttf.o) catalog.json.o
 export OFILES_SRC	:=	$(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o)
 export OFILES	:=	$(OFILES_BIN) $(OFILES_SRC)
 export HFILES_TTF	:=	$(TTFFILES:.ttf=_ttf.h)
@@ -169,7 +179,8 @@ export CFLAGS	:=	-g -Wall -Wextra -Werror -O2 -ffunction-sections \
 			$(ARCH) $(INCLUDE) -D__SWITCH__ -D__SWITCH2__ -DCURL_STATICLIB
 export CXXFLAGS	:=	$(CFLAGS) -std=c++20 -fno-exceptions -fno-rtti
 export ASFLAGS	:=	-g $(ARCH)
-export LDFLAGS	=	-specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,-Map,$(CURDIR)/$(TARGET).map
+export LDFLAGS	=	-specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,-Map,$(CURDIR)/$(TARGET).map \
+			-Wl,-u,catalog_json
 export LIBS	:=	-lcurl -lfreetype -lharfbuzz -lpng16 -lbz2 -lz -lturbojpeg -lm -lnx
 
 export NROFLAGS	+=	--icon=$(APP_ICON) --nacp=$(CURDIR)/$(TARGET).nacp
@@ -185,11 +196,17 @@ $(OUTPUT).elf: $(OFILES)
 
 yyjson.o: CFLAGS += -Wno-unused-const-variable
 
-$(OFILES_SRC): $(HFILES_TTF)
+$(OFILES_SRC): $(HFILES_TTF) catalog_json.h
 
 %.ttf.o %_ttf.h: %.ttf
 	@echo $(notdir $<)
 	@(bin2s -a 4 -H $*_ttf.h $<; printf '\n') | $(AS) -o $*.ttf.o
+
+# bin2s exposes the size as a C constant. Also publish it in the ELF symbol table.
+%.json.o %_json.h: %.json
+	@echo $(notdir $<)
+	@(bin2s -a 4 -H $*_json.h $< && \
+		printf '\n.global %s_json_size\n.set %s_json_size, %s_json_end - %s_json\n' $* $* $* $*) | $(AS) -o $*.json.o
 
 -include $(DEPENDS)
 

@@ -84,19 +84,7 @@ std::size_t write_file_cb(char* ptr, std::size_t size, std::size_t nmemb, void* 
 std::size_t header_cb(char* buffer, std::size_t size, std::size_t nitems, void* userdata) {
     auto* headers = static_cast<std::vector<HttpHeader>*>(userdata);
     const std::size_t total = size * nitems;
-    std::string_view line(buffer, total);
-    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) {
-        line.remove_suffix(1);
-    }
-    const std::size_t colon = line.find(':');
-    if (colon != std::string_view::npos && colon > 0) {
-        std::string_view name = line.substr(0, colon);
-        std::string_view val = line.substr(colon + 1);
-        while (!val.empty() && (val.front() == ' ' || val.front() == '\t')) {
-            val.remove_prefix(1);
-        }
-        headers->push_back({std::string(name), std::string(val)});
-    }
+    append_http_response_header_line(*headers, std::string_view(buffer, total));
     return total;
 }
 

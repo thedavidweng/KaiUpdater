@@ -15,6 +15,30 @@ struct HttpHeader {
     std::string value;
 };
 
+inline void append_http_response_header_line(std::vector<HttpHeader>& headers,
+                                             std::string_view line) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) {
+        line.remove_suffix(1);
+    }
+    if (line.size() >= 5 &&
+        (line[0] == 'H' || line[0] == 'h') && (line[1] == 'T' || line[1] == 't') &&
+        (line[2] == 'T' || line[2] == 't') && (line[3] == 'P' || line[3] == 'p') && line[4] == '/') {
+        headers.clear();
+        return;
+    }
+    const auto colon = line.find(':');
+    if (colon == 0 || colon == std::string_view::npos) return;
+
+    auto value = line.substr(colon + 1);
+    const auto start = value.find_first_not_of(" \t");
+    if (start == std::string_view::npos) {
+        value = {};
+    } else {
+        value = value.substr(start, value.find_last_not_of(" \t") - start + 1);
+    }
+    headers.push_back({std::string(line.substr(0, colon)), std::string(value)});
+}
+
 struct HttpRequest {
     std::string url;
     std::vector<HttpHeader> headers;
