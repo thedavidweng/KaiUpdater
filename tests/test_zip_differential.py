@@ -163,9 +163,15 @@ class ZipDifferentialTests(unittest.TestCase):
         streaming_zip = build_streaming_data_descriptor_zip("switch/stream.nro", small_nro)
         self.assert_valid_parity(streaming_zip, "switch/stream.nro", small_nro)
 
+        # A Unicode comment does not rename the member.
+        info = zipfile.ZipInfo("switch/Étude.nro")
+        info.comment = b"Release notes"
+        comment = "Édition".encode("utf-8")
+        info.extra = struct.pack("<HHBI", 0x6375, len(comment) + 5, 1,
+                                 zlib.crc32(info.comment)) + comment
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr("switch/Étude.nro", small_nro)
+            zf.writestr(info, small_nro)
         self.assert_valid_parity(buf.getvalue(), "switch/Étude.nro", small_nro)
 
     def test_rejected_policy_and_corrupt_archives_parity(self) -> None:
