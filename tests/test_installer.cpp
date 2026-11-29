@@ -11,9 +11,12 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <zlib.h>
+
 #include "kaiupdater/async_worker.hpp"
 #include "kaiupdater/installer.hpp"
 #include "kaiupdater/sha256.hpp"
+#include "kaiupdater/zip_nro_extractor.hpp"
 
 namespace {
 
@@ -848,6 +851,334 @@ void test_recovery_required_does_not_overwrite_state() {
     std::filesystem::remove_all(tmp);
 }
 
+struct ZipMember {
+    std::string name;
+    std::vector<std::uint8_t> data;
+    std::uint16_t method = 0;
+    std::uint16_t flags = 0;
+    std::uint16_t version_made_by = 20;
+    std::uint32_t external_attr = 0;
+    std::uint32_t crc_override = 0;
+    bool override_crc = false;
+    std::uint32_t lie_uncompressed = 0;
+    bool lie_size = false;
+};
+
+void append_u16(std::vector<std::uint8_t>& out, std::uint16_t v) {
+    out.push_back(static_cast<std::uint8_t>(v & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFFu));
+}
+
+void append_u32(std::vector<std::uint8_t>& out, std::uint32_t v) {
+    for (int i = 0; i < 4; ++i) {
+        out.push_back(static_cast<std::uint8_t>((v >> (8 * i)) & 0xFFu));
+    }
+}
+
+std::vector<std::uint8_t> deflate_raw(const std::vector<std::uint8_t>& data) {
+    z_stream strm{};
+    assert(deflateInit2(&strm, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8,
+                        Z_DEFAULT_STRATEGY) == Z_OK);
+    strm.next_in = const_cast<Bytef*>(reinterpret_cast<const Bytef*>(data.data()));
+    strm.avail_in = static_cast<uInt>(data.size());
+    std::vector<std::uint8_t> out(deflateBound(&strm, static_cast<uLong>(data.size())) + 64);
+    strm.next_out = out.data();
+    strm.avail_out = static_cast<uInt>(out.size());
+    assert(deflate(&strm, Z_FINISH) == Z_STREAM_END);
+    out.resize(strm.total_out);
+    deflateEnd(&strm);
+    return out;
+}
+
+std::vector<std::uint8_t> build_zip(const std::vector<ZipMember>& members) {
+    std::vector<std::uint8_t> local;
+    std::vector<std::uint8_t> central;
+    for (const ZipMember& member : members) {
+        std::vector<std::uint8_t> payload = member.method == 8 ? deflate_raw(member.data) : member.data;
+        const std::uint32_t crc = member.override_crc
+            ? member.crc_override
+            : static_cast<std::uint32_t>(::crc32(
+                  0L, reinterpret_cast<const Bytef*>(member.data.data()),
+                  static_cast<uInt>(member.data.size())));
+        const std::uint32_t uncomp = member.lie_size
+            ? member.lie_uncompressed
+            : static_cast<std::uint32_t>(member.data.size());
+        const auto offset = static_cast<std::uint32_t>(local.size());
+        append_u32(local, 0x04034b50u);
+        append_u16(local, 20);
+        append_u16(local, member.flags);
+        append_u16(local, member.method);
+        append_u16(local, 0);
+        append_u16(local, 0);
+        append_u32(local, crc);
+        append_u32(local, static_cast<std::uint32_t>(payload.size()));
+        append_u32(local, uncomp);
+        append_u16(local, static_cast<std::uint16_t>(member.name.size()));
+        append_u16(local, 0);
+        local.insert(local.end(), member.name.begin(), member.name.end());
+        local.insert(local.end(), payload.begin(), payload.end());
+
+        append_u32(central, 0x02014b50u);
+        append_u16(central, member.version_made_by);
+        append_u16(central, 20);
+        append_u16(central, member.flags);
+        append_u16(central, member.method);
+        append_u16(central, 0);
+        append_u16(central, 0);
+        append_u32(central, crc);
+        append_u32(central, static_cast<std::uint32_t>(payload.size()));
+        append_u32(central, uncomp);
+        append_u16(central, static_cast<std::uint16_t>(member.name.size()));
+        append_u16(central, 0);
+        append_u16(central, 0);
+        append_u16(central, 0);
+        append_u16(central, 0);
+        append_u32(central, member.external_attr);
+        append_u32(central, offset);
+        central.insert(central.end(), member.name.begin(), member.name.end());
+    }
+    std::vector<std::uint8_t> zip = local;
+    const auto cd_off = static_cast<std::uint32_t>(zip.size());
+    zip.insert(zip.end(), central.begin(), central.end());
+    const auto cd_size = static_cast<std::uint32_t>(central.size());
+    append_u32(zip, 0x06054b50u);
+    append_u16(zip, 0);
+    append_u16(zip, 0);
+    append_u16(zip, static_cast<std::uint16_t>(members.size()));
+    append_u16(zip, static_cast<std::uint16_t>(members.size()));
+    append_u32(zip, cd_size);
+    append_u32(zip, cd_off);
+    append_u16(zip, 0);
+    return zip;
+}
+
+ZipMember stored_member(std::string name, std::vector<std::uint8_t> data) {
+    ZipMember member;
+    member.name = std::move(name);
+    member.data = std::move(data);
+    member.method = 0;
+    return member;
+}
+
+ZipMember deflated_member(std::string name, std::vector<std::uint8_t> data) {
+    ZipMember member = stored_member(std::move(name), std::move(data));
+    member.method = 8;
+    return member;
+}
+
+bool zip_left_untouched(const std::filesystem::path& target,
+                        const std::string& expected_hash,
+                        const kaiupdater::TransactionInstaller& installer) {
+    return disk_hash(target) == expected_hash &&
+           !std::filesystem::exists(installer.journal_path()) &&
+           !std::filesystem::exists(installer.tmp_dir() / "tx_dummy");
+}
+
+void test_single_nro_zip_contract() {
+    const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "kaiupdater_test_zipnro";
+    std::filesystem::remove_all(tmp);
+    const std::filesystem::path sdmc = tmp / "sdmc";
+    const std::filesystem::path state_path = sdmc / "config/kaiupdater/state.json";
+    const std::filesystem::path target_abs = sdmc / "switch/akira.nro";
+
+    auto zip_entry = make_demo_entry();
+    zip_entry.name = "Akira";
+    zip_entry.asset = "akira.zip";
+    zip_entry.target = "sdmc:/switch/akira.nro";
+    zip_entry.canonical_target_rel = "switch/akira.nro";
+    zip_entry.type = kaiupdater::PackageType::Zip;
+    zip_entry.sha256_asset.clear();
+    zip_entry.id = zip_entry.repo + "|" + zip_entry.canonical_target_rel;
+
+    const auto nro = make_nro_bytes("1.0.0");
+    const auto nro2 = make_nro_bytes("1.1.0");
+    const std::string nro_hash = kaiupdater::sha256_hex(nro);
+    const std::string nro2_hash = kaiupdater::sha256_hex(nro2);
+    const auto old_installed = make_nro_bytes("0.9.0");
+    const std::string old_hash = kaiupdater::sha256_hex(old_installed);
+    write_bytes(target_abs, old_installed);
+
+    auto zip_status = [&](const std::vector<std::uint8_t>& archive,
+                          const std::string& member,
+                          const std::string& extracted_hash,
+                          bool installed) {
+        kaiupdater::LocalInventoryItem local;
+        local.entry = zip_entry;
+        local.installed = installed;
+        local.disk_sha256 = installed ? old_hash : "";
+        kaiupdater::ReleaseMetadata rel;
+        rel.id = 7;
+        rel.tag_name = "v1.0.0";
+        kaiupdater::ReleaseAsset asset;
+        asset.id = 8;
+        asset.name = "akira.zip";
+        asset.download_url = "https://objects.githubusercontent.com/akira.zip";
+        asset.size = archive.size();
+        asset.sha256_digest = kaiupdater::sha256_hex(archive);
+        asset.content_type = kaiupdater::single_nro_zip_content_type(member, extracted_hash);
+        rel.assets.push_back(asset);
+        kaiupdater::ReleaseFetchResult fetch;
+        fetch.status = kaiupdater::ReleaseFetchStatus::Ok;
+        fetch.release = rel;
+        auto status = kaiupdater::resolve_app_status(local, fetch);
+        status.release = rel;
+        status.selected_asset = asset;
+        status.status = kaiupdater::UpdateStatus::UpdateAvailable;
+        return status;
+    };
+
+    FakeHttpClient http;
+    kaiupdater::GitHubClient gh(http);
+    kaiupdater::TransactionInstaller installer(sdmc);
+    kaiupdater::InstallStateStore state;
+
+    auto expect_reject = [&](const std::vector<std::uint8_t>& archive,
+                             const std::string& member,
+                             const std::string& extracted_hash,
+                             const std::string& needle) {
+        http.nro_payload = archive;
+        const auto status = zip_status(archive, member, extracted_hash, true);
+        const auto res = installer.install_nro(
+            status, gh, kaiupdater::AppConfig{}, state, state_path, nullptr, nullptr, 4000);
+        assert(!res.ok);
+        assert(res.error.find(needle) != std::string::npos);
+        assert(disk_hash(target_abs) == old_hash);
+        assert(!std::filesystem::exists(installer.journal_path()));
+        for (const auto& ent : std::filesystem::recursive_directory_iterator(sdmc / "config")) {
+            const auto name = ent.path().filename().string();
+            assert(name.find(".part") == std::string::npos);
+            assert(name.find(".zip") == std::string::npos);
+        }
+    };
+
+    // 1. Deflate happy path upgrades an existing NRO and records the extracted hash.
+    {
+        const auto archive = build_zip({
+            stored_member("README.md", {'h', 'i'}),
+            deflated_member("switch/akira.nro", nro),
+        });
+        http.nro_payload = archive;
+        const auto status = zip_status(archive, "switch/akira.nro", nro_hash, true);
+        const auto res = installer.install_nro(
+            status, gh, kaiupdater::AppConfig{}, state, state_path, nullptr, nullptr, 4000);
+        assert(res.ok);
+        assert(res.installed_sha256 == nro_hash);
+        assert(disk_hash(target_abs) == nro_hash);
+        assert(!std::filesystem::exists(installer.journal_path()));
+        kaiupdater::InstallStateStore reloaded;
+        std::string err;
+        assert(reloaded.load(state_path, err));
+        const auto rec = reloaded.find(zip_entry.id);
+        assert(rec.has_value() && rec->installed_sha256 == nro_hash);
+        assert(!std::filesystem::exists(sdmc / "switch/akira.zip"));
+    }
+
+    // Store method, member matched, fresh install after removing the upgrade.
+    {
+        std::filesystem::remove(target_abs);
+        const auto archive = build_zip({stored_member("switch/akira.nro", nro2)});
+        http.nro_payload = archive;
+        auto status = zip_status(archive, "switch/akira.nro", nro2_hash, false);
+        status.local.disk_sha256.clear();
+        kaiupdater::InstallStateStore state_store;
+        const auto res = installer.install_nro(
+            status, gh, kaiupdater::AppConfig{}, state_store, state_path, nullptr, nullptr, 4001);
+        assert(res.ok && res.installed_sha256 == nro2_hash);
+        assert(disk_hash(target_abs) == nro2_hash);
+        write_bytes(target_abs, old_installed);
+    }
+
+    // 2. Traversal, absolute path, backslash.
+    expect_reject(build_zip({stored_member("../switch/evil.nro", nro)}), "", "", "'.'");
+    expect_reject(build_zip({stored_member("switch/../../kaihen/boot.nro", nro)}), "", "", "'.'");
+    expect_reject(build_zip({stored_member("/switch/evil.nro", nro)}), "", "", "absolute");
+    expect_reject(build_zip({stored_member("switch\\evil.nro", nro)}), "", "", "backslash");
+
+    // 3. Symlink.
+    {
+        ZipMember link = stored_member("switch/akira.nro", nro);
+        link.version_made_by = static_cast<std::uint16_t>(3u << 8);
+        link.external_attr = 0120000u << 16;
+        expect_reject(build_zip({link}), "", "", "symlink");
+    }
+
+    // 4. Case-insensitive collision.
+    expect_reject(build_zip({
+        stored_member("switch/App.nro", nro),
+        stored_member("switch/app.nro", nro2),
+    }), "", "", "case-insensitive");
+
+    // 5. Two NROs, and an NRO plus a resource payload.
+    expect_reject(build_zip({
+        stored_member("switch/a.nro", nro),
+        stored_member("switch/b.nro", nro2),
+    }), "", "", "more than one");
+    expect_reject(build_zip({
+        stored_member("switch/akira.nro", nro),
+        stored_member("data/assets.pak", {'p'}),
+    }), "", "", "Contract 1");
+
+    // 6. Switch 1 NRO inside an otherwise valid ZIP.
+    {
+        const auto sw1 = make_nro_bytes("1.0.0", false);
+        const auto archive = build_zip({deflated_member("switch/akira.nro", sw1)});
+        expect_reject(archive, "switch/akira.nro", kaiupdater::sha256_hex(sw1), "Switch 2");
+    }
+
+    // 7. Lied size, bad CRC, and a stream that exceeds the ceiling.
+    {
+        ZipMember lied = deflated_member("switch/akira.nro", nro);
+        lied.lie_size = true;
+        lied.lie_uncompressed = static_cast<std::uint32_t>(nro.size() + 8);
+        expect_reject(build_zip({lied}), "", "", "CRC-32");
+        ZipMember bad_crc = stored_member("switch/akira.nro", nro);
+        bad_crc.override_crc = true;
+        bad_crc.crc_override = 1;
+        expect_reject(build_zip({bad_crc}), "", "", "CRC-32");
+
+        std::vector<std::uint8_t> zeros(256u * 1024u, 0);
+        ZipMember bomb = deflated_member("switch/akira.nro", zeros);
+        bomb.lie_size = true;
+        bomb.lie_uncompressed = 0xFFFFFFFEu;
+        const auto bomb_zip = build_zip({bomb});
+        const auto dest = tmp / "bomb.nro";
+        std::string hash;
+        std::uint64_t size = 0;
+        std::string err;
+        kaiupdater::ZipExtractLimits tiny;
+        tiny.max_single_nro_uncompressed_bytes = 64u * 1024u;
+        tiny.max_total_uncompressed_bytes = 64u * 1024u;
+        assert(!kaiupdater::extract_single_nro_from_zip(
+            [&]() {
+                const auto path = tmp / "bomb.zip";
+                write_bytes(path, bomb_zip);
+                return path;
+            }(),
+            dest, "switch/akira.nro", "", tiny, hash, size, err));
+        assert(err.find("Contract 1") != std::string::npos ||
+               err.find("exceeded") != std::string::npos ||
+               err.find("corrupt") != std::string::npos);
+        assert(!std::filesystem::exists(dest));
+    }
+
+    // 8. Expected member and extracted hash mismatches.
+    {
+        const auto archive = build_zip({stored_member("switch/akira.nro", nro)});
+        expect_reject(archive, "switch/other.nro", "", "expected_zip_nro_member");
+        expect_reject(archive, "switch/akira.nro", std::string(64, 'a'), "expected_extracted_nro_sha256");
+    }
+
+    // Encrypted flag is rejected before extraction.
+    {
+        ZipMember locked = stored_member("switch/akira.nro", nro);
+        locked.flags = 1;
+        expect_reject(build_zip({locked}), "", "", "Encrypted");
+    }
+
+    (void)zip_left_untouched;
+    std::filesystem::remove_all(tmp);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -861,5 +1192,6 @@ int main(int argc, char** argv) {
     test_recovery_conflict_path_and_cleanup();
     test_subprocess_fat_crash_recovery(argv[0]);
     test_recovery_required_does_not_overwrite_state();
+    test_single_nro_zip_contract();
     return 0;
 }

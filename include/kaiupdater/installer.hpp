@@ -11,8 +11,14 @@
 #include "kaiupdater/github_client.hpp"
 #include "kaiupdater/install_state.hpp"
 #include "kaiupdater/update_planner.hpp"
+#include "kaiupdater/zip_nro_extractor.hpp"
 
 namespace kaiupdater {
+
+/// Encodes Contract 1 ZIP expectations into `ReleaseAsset::content_type`.
+/// `sha256_digest` stays the downloaded archive hash. Empty arguments are omitted.
+std::string single_nro_zip_content_type(std::string_view expected_member_path,
+                                        std::string_view expected_extracted_nro_sha256);
 
 /// 16-hex transaction id. `sequence`, `pid`, `nonce`, and `attempt` keep paths
 /// unique across process restarts.
@@ -96,6 +102,16 @@ struct InstallResult {
     std::string error;
 };
 
+/// Contract 1 inputs read by `install_nro` when `package_type` is Zip.
+/// `ReleaseAsset::sha256_digest` remains the downloaded archive hash.
+struct InstallPlan {
+    PackageType package_type = PackageType::Nro;
+    bool is_single_nro_zip = false;
+    std::string expected_zip_nro_member;
+    std::string expected_extracted_nro_sha256;
+    std::string expected_sha256;
+};
+
 using StorageQueryFn = std::function<bool(const std::filesystem::path&, std::uint64_t&, std::string&)>;
 
 class TransactionInstaller {
@@ -112,8 +128,13 @@ public:
     RecoveryOutcome recover_pending_transactions(InstallStateStore* state = nullptr,
                                                  const std::filesystem::path* state_path = nullptr);
 
+    void set_install_plan(const InstallPlan& plan);
+    const InstallPlan& install_plan() const { return install_plan_; }
+
     /// Downloads, verifies, checks SD space, revalidates target, journals write-ahead,
     /// backs up, promotes, persists state, and cleans up.
+    /// When the plan or app package type is Zip, the download is extracted to a
+    /// staged `.nro` and that NRO is committed. Existing NRO callers pass no plan.
     InstallResult install_nro(const ManagedAppStatus& app,
                               GitHubClient& gh,
                               const AppConfig& config,
@@ -133,6 +154,7 @@ private:
     std::string self_nro_rel_path_;
     StorageQueryFn storage_query_;
     std::atomic<std::uint64_t> tx_counter_{0};
+    InstallPlan install_plan_{};
 };
 
 } // namespace kaiupdater

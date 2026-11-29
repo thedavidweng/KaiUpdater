@@ -7,9 +7,59 @@
 
 #include "kaiupdater/nro_parser.hpp"
 #include "kaiupdater/sha256.hpp"
+#include "kaiupdater/zip_nro_extractor.hpp"
 #include "yyjson.h"
 
 namespace kaiupdater {
+
+namespace {
+
+struct ZipInstallHints {
+    std::string member;
+    std::string extracted_sha256;
+};
+
+ZipInstallHints zip_hints_from_asset(const ReleaseAsset& asset) {
+    ZipInstallHints hints;
+    constexpr std::string_view kPrefix = "kaiupdater-zip-nro;";
+    const std::string_view text = asset.content_type;
+    if (text.compare(0, kPrefix.size(), kPrefix) != 0) {
+        return hints;
+    }
+    std::size_t pos = kPrefix.size();
+    while (pos < text.size()) {
+        const std::size_t semi = text.find(';', pos);
+        const std::string_view field = text.substr(pos, semi == std::string_view::npos ? std::string_view::npos : semi - pos);
+        constexpr std::string_view kMember = "member=";
+        constexpr std::string_view kSha = "nro_sha256=";
+        if (field.compare(0, kMember.size(), kMember) == 0) {
+            hints.member = std::string(field.substr(kMember.size()));
+        } else if (field.compare(0, kSha.size(), kSha) == 0) {
+            hints.extracted_sha256 = std::string(field.substr(kSha.size()));
+        }
+        if (semi == std::string_view::npos) {
+            break;
+        }
+        pos = semi + 1;
+    }
+    return hints;
+}
+
+} // namespace
+
+std::string single_nro_zip_content_type(std::string_view expected_member_path,
+                                        std::string_view expected_extracted_nro_sha256) {
+    std::string out = "kaiupdater-zip-nro";
+    if (!expected_member_path.empty()) {
+        out += ";member=";
+        out.append(expected_member_path);
+    }
+    if (!expected_extracted_nro_sha256.empty()) {
+        out += ";nro_sha256=";
+        out.append(expected_extracted_nro_sha256);
+    }
+    return out;
+}
 
 namespace {
 
@@ -314,6 +364,10 @@ TransactionInstaller::TransactionInstaller(std::filesystem::path sdmc_root,
       self_nro_rel_path_(std::move(self_nro_rel_path)),
       storage_query_(storage_query ? std::move(storage_query) : StorageQueryFn(available_storage_bytes)) {}
 
+void TransactionInstaller::set_install_plan(const InstallPlan& plan) {
+    install_plan_ = plan;
+}
+
 std::filesystem::path TransactionInstaller::journal_path() const {
     return resolve_sdmc_path("config/kaiupdater/journal.json", sdmc_root_);
 }
@@ -565,12 +619,16 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
         return res;
     }
 
-    if (app.local.entry.type != PackageType::Nro) {
-        res.error = "ZIP package installation is not enabled in v0.1.0";
-        return res;
-    }
     if (!is_authorized_v1_nro_target(app.local.entry.canonical_target_rel, self_nro_rel_path_)) {
         res.error = "Refused unauthorized or protected destination: " + app.local.entry.canonical_target_rel;
+        return res;
+    }
+    const InstallPlan& plan = install_plan_;
+    const bool single_nro_zip = app.local.entry.type == PackageType::Zip ||
+                                plan.package_type == PackageType::Zip ||
+                                plan.is_single_nro_zip;
+    if (!single_nro_zip && app.local.entry.type != PackageType::Nro) {
+        res.error = "Unsupported package type";
         return res;
     }
     if (!app.release.has_value() || !app.selected_asset.has_value()) {
@@ -584,7 +642,14 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
     }
 
     const ReleaseAsset& asset = *app.selected_asset;
-    std::string expected_sha256 = asset.sha256_digest;
+    ZipInstallHints zip_hints = single_nro_zip ? zip_hints_from_asset(asset) : ZipInstallHints{};
+    if (!plan.expected_zip_nro_member.empty()) {
+        zip_hints.member = plan.expected_zip_nro_member;
+    }
+    if (!plan.expected_extracted_nro_sha256.empty()) {
+        zip_hints.extracted_sha256 = plan.expected_extracted_nro_sha256;
+    }
+    std::string expected_sha256 = !plan.expected_sha256.empty() ? plan.expected_sha256 : asset.sha256_digest;
 
     if (app.checksum_asset.has_value()) {
         std::string sums_text;
@@ -616,7 +681,11 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
         return res;
     }
     if (asset.size > 0) {
-        const std::uint64_t required_pre = asset.size * 2u + kStorageMarginBytes;
+        // Reserve archive download plus estimated extracted NRO staging headroom;
+        // exact extracted NRO size + margin is re-checked right after extraction.
+        const std::uint64_t required_pre = single_nro_zip
+            ? asset.size * 4u + kStorageMarginBytes
+            : asset.size * 2u + kStorageMarginBytes;
         if (free_bytes < required_pre) {
             res.error = "Insufficient SD free space before download";
             return res;
@@ -663,7 +732,11 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
         return res;
     }
 
-    const std::filesystem::path staged_abs = resolve_sdmc_path(staged_rel, sdmc_root_);
+    const std::filesystem::path payload_abs = resolve_sdmc_path(staged_rel, sdmc_root_);
+    const std::filesystem::path download_abs = single_nro_zip
+        ? std::filesystem::path(payload_abs.string() + ".zip")
+        : payload_abs;
+    const std::filesystem::path staged_abs = payload_abs;
     const std::filesystem::path backup_abs = resolve_sdmc_path(backup_rel, sdmc_root_);
     const std::filesystem::path target_abs =
         resolve_sdmc_path(app.local.entry.canonical_target_rel, sdmc_root_);
@@ -673,9 +746,9 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
     std::filesystem::create_directories(tmp_dir(), ec);
 
     std::string dl_err;
-    if (!gh.download_asset(asset.download_url, config, staged_abs, asset.size,
+    if (!gh.download_asset(asset.download_url, config, download_abs, asset.size,
                            std::move(progress_cb), cancel_flag, dl_err)) {
-        std::filesystem::remove(staged_abs, ec);
+        std::filesystem::remove(download_abs, ec);
         res.cancelled = (cancel_flag && cancel_flag->load(std::memory_order_relaxed)) ||
                         dl_err == "Download cancelled";
         res.error = dl_err;
@@ -683,23 +756,43 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
     }
 
     if (cancel_flag && cancel_flag->load(std::memory_order_relaxed)) {
-        std::filesystem::remove(staged_abs, ec);
+        std::filesystem::remove(download_abs, ec);
         res.cancelled = true;
         res.error = "Cancelled after download before verification";
         return res;
     }
 
-    std::string actual_sha256;
+    std::string downloaded_sha256;
     std::string hash_err;
-    if (!sha256_file(staged_abs, actual_sha256, hash_err)) {
-        std::filesystem::remove(staged_abs, ec);
+    if (!sha256_file(download_abs, downloaded_sha256, hash_err)) {
+        std::filesystem::remove(download_abs, ec);
         res.error = hash_err;
         return res;
     }
-    if (!expected_sha256.empty() && actual_sha256 != expected_sha256) {
-        std::filesystem::remove(staged_abs, ec);
+    if (!expected_sha256.empty() && downloaded_sha256 != expected_sha256) {
+        std::filesystem::remove(download_abs, ec);
         res.error = "SHA-256 verification failed for " + asset.name;
         return res;
+    }
+
+    std::string actual_sha256 = downloaded_sha256;
+    if (single_nro_zip) {
+        std::uint64_t extracted_size = 0;
+        std::string extract_err;
+        if (!extract_single_nro_from_zip(download_abs, staged_abs, zip_hints.member,
+                                         zip_hints.extracted_sha256, ZipExtractLimits{},
+                                         actual_sha256, extracted_size, extract_err)) {
+            std::filesystem::remove(download_abs, ec);
+            std::filesystem::remove(staged_abs, ec);
+            res.error = extract_err;
+            return res;
+        }
+        std::filesystem::remove(download_abs, ec);
+        if (ec || std::filesystem::exists(download_abs)) {
+            std::filesystem::remove(staged_abs, ec);
+            res.error = "Failed removing downloaded ZIP after extraction";
+            return res;
+        }
     }
 
     const NroMetadata staged_nro = parse_nro_file(staged_abs);
