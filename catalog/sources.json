@@ -1,4 +1,75 @@
 {
   "schema_version": 1,
-  "sources": []
+  "sources": [
+    {
+      "package_id": "90dns-tester",
+      "repo_slug": "souldbminerr/90DNS-Tester",
+      "github_repo_id": 1457097069,
+      "canonical_repo_url": "https://github.com/souldbminerr/90DNS-Tester",
+      "added_at": "2026-11-29T00:03:48Z"
+    },
+    {
+      "package_id": "akira-ounce",
+      "repo_slug": "chiaki-ng/akira-ounce",
+      "github_repo_id": 1457151160,
+      "canonical_repo_url": "https://github.com/chiaki-ng/akira-ounce",
+      "added_at": "2026-11-29T00:03:48Z"
+    },
+    {
+      "package_id": "blacklist-tool",
+      "repo_slug": "s8n/blacklist-tool",
+      "github_repo_id": 1456094176,
+      "canonical_repo_url": "https://github.com/s8n/blacklist-tool",
+      "added_at": "2026-11-29T00:03:48Z"
+    },
+    {
+      "package_id": "checkpoint",
+      "repo_slug": "wowilookgood/Checkpoint",
+      "github_repo_id": 1457269853,
+      "canonical_repo_url": "https://github.com/wowilookgood/Checkpoint",
+      "added_at": "2026-11-29T00:03:48Z"
+    },
+    {
+      "package_id": "eden-nx2",
+      "repo_slug": "davidkalil10/eden-nx2",
+      "github_repo_id": 1464941702,
+      "canonical_repo_url": "https://github.com/davidkalil10/eden-nx2",
+      "added_at": "2026-11-29T00:03:48Z"
+    },
+    {
+      "package_id": "eden-switch2-poc",
+      "repo_slug": "Olmectron/eden-switch2-poc",
+      "github_repo_id": 1465366220,
+      "canonical_repo_url": "https://github.com/Olmectron/eden-switch2-poc",
+      "added_at": "2026-11-29T00:03:48Z"
+    },
+    {
+      "package_id": "kailocale",
+      "repo_slug": "thedavidweng/kailocale",
+      "github_repo_id": 1471176328,
+      "canonical_repo_url": "https://github.com/thedavidweng/kailocale",
+      "added_at": "2026-11-29T00:03:48Z"
+    },
+    {
+      "package_id": "kaiplayer",
+      "repo_slug": "mizuiroame/kaiplayer",
+      "github_repo_id": 1459225980,
+      "canonical_repo_url": "https://github.com/mizuiroame/kaiplayer",
+      "added_at": "2026-11-29T00:03:48Z"
+    },
+    {
+      "package_id": "kaitube",
+      "repo_slug": "Sank-kab/KaiTube",
+      "github_repo_id": 1457307118,
+      "canonical_repo_url": "https://github.com/Sank-kab/KaiTube",
+      "added_at": "2026-11-29T00:03:48Z"
+    },
+    {
+      "package_id": "switch-internal-speakers",
+      "repo_slug": "souldbminerr/switch_internal_speakers_nro",
+      "github_repo_id": 1455863427,
+      "canonical_repo_url": "https://github.com/souldbminerr/switch_internal_speakers_nro",
+      "added_at": "2026-11-29T00:03:48Z"
+    }
+  ]
 }

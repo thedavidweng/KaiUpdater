@@ -1,0 +1,416 @@
+{
+  "generated_at": "2026-11-29T00:10:38Z",
+  "kaihen": {
+    "canonical_repo_url": "https://github.com/ouncebrew/kaihen",
+    "github_repo_id": 1456836355,
+    "releases": [
+      {
+        "layout": "sdcard_prefixed",
+        "optional_files": {
+          "hbmenu.nro": "4217fb0ba9d9f6e742c398f48ab870d8c315ed11f61526b419c2c0fb94234370"
+        },
+        "published_at": "2026-11-28T17:51:38Z",
+        "required_files": {
+          "kaihen/bin/game/main": "b988d45167ac52e1fa777fe71fcde1a21c92d29512f0540c1f7402a3462e161e",
+          "kaihen/bin/hen/main": "fe6688971179fbec6961df8ce3e47a7a5eda6b3730b3383190bc9ba78a621511",
+          "kaihen/bin/ro/main": "cf0b7c22816b1b2edd4901f82dcedf61a6699ee050e6c4092ea0b32588c0d952"
+        },
+        "tag": "20261128.1"
+      },
+      {
+        "layout": "sdcard_prefixed",
+        "optional_files": {
+          "hbmenu.nro": "277d3a741c2c5e23323dc85602075eca67ea103c4d7179a877e7c0a59360c2be"
+        },
+        "published_at": "2026-11-28T16:59:42Z",
+        "required_files": {
+          "kaihen/bin/game/main": "b988d45167ac52e1fa777fe71fcde1a21c92d29512f0540c1f7402a3462e161e",
+          "kaihen/bin/hen/main": "607b33247c099ddad93f28e70b5cc73ca5a4c13911c1b5189e131e5e9ee0e8a1",
+          "kaihen/bin/ro/main": "cf0b7c22816b1b2edd4901f82dcedf61a6699ee050e6c4092ea0b32588c0d952"
+        },
+        "tag": "20261128"
+      },
+      {
+        "layout": "sdcard_prefixed",
+        "optional_files": {
+          "hbmenu.nro": "7d7d6ae826c5744e5ca075480837798dfb1f15b82146d98b1457668b10e401da"
+        },
+        "published_at": "2026-11-27T04:30:02Z",
+        "required_files": {
+          "kaihen/bin/game/main": "b988d45167ac52e1fa777fe71fcde1a21c92d29512f0540c1f7402a3462e161e",
+          "kaihen/bin/hen/main": "10bd5c8e702d88c821f6a3af1e0d37668ce9f0649f0005d745a45c05196dffce",
+          "kaihen/bin/ro/main": "22f7954c015ec144bb3bc5d57fea592685156940b0b4d4f3b9d53cb1588644ea"
+        },
+        "tag": "20261127.1"
+      },
+      {
+        "layout": "sdcard_prefixed",
+        "optional_files": {
+          "hbmenu.nro": "a9c050d40529d760de4d630f4682726313a1e382f65a0bd736c2e043a7cd0317"
+        },
+        "published_at": "2026-11-27T03:40:27Z",
+        "required_files": {
+          "kaihen/bin/game/main": "b988d45167ac52e1fa777fe71fcde1a21c92d29512f0540c1f7402a3462e161e",
+          "kaihen/bin/hen/main": "10bd5c8e702d88c821f6a3af1e0d37668ce9f0649f0005d745a45c05196dffce",
+          "kaihen/bin/ro/main": "22f7954c015ec144bb3bc5d57fea592685156940b0b4d4f3b9d53cb1588644ea"
+        },
+        "tag": "20261127"
+      },
+      {
+        "layout": "flat_legacy",
+        "optional_files": {
+          "hbmenu.nro": "1a6c34c007577544aa4ace67adf405d9a740d509e2c0c4a2f3dcc9ad3514edff"
+        },
+        "published_at": "2026-11-17T04:29:46Z",
+        "required_files": {
+          "game/main": "cd57628d91f11784085c858438fb392add20c6126bf7411c43d5a3dc83048874",
+          "hen/main": "b4f161e36482d50de006b3caee909eb8413a42b6593a602324cface3d2a5ead9",
+          "ro/main": "2e577a4c680a3ba580bcda2f8d41ada443cb33cad79e06230ce4bcf6700661b7"
+        },
+        "tag": "20261117.1"
+      },
+      {
+        "layout": "flat_legacy",
+        "optional_files": {
+          "hbmenu.nro": "841076effa432d7e2aabc1b7e3368992afc07605090dc78631e06fadb82c0999"
+        },
+        "published_at": "2026-11-17T03:10:12Z",
+        "required_files": {
+          "game/main": "cd57628d91f11784085c858438fb392add20c6126bf7411c43d5a3dc83048874",
+          "hen/main": "b4f161e36482d50de006b3caee909eb8413a42b6593a602324cface3d2a5ead9",
+          "ro/main": "2e577a4c680a3ba580bcda2f8d41ada443cb33cad79e06230ce4bcf6700661b7"
+        },
+        "tag": "20261117b"
+      }
+    ],
+    "repo_slug": "ouncebrew/kaihen"
+  },
+  "packages": [
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/souldbminerr/90DNS-Tester/releases/download/1.0.5-Ounce/Switch_90DNS_tester.nro",
+        "id": 745184716,
+        "name": "Switch_90DNS_tester.nro",
+        "sha256": "a33cd6925822b5b890a1a7366ad2e433dd49e240508cd82f8f726465fad83316",
+        "size": 444366,
+        "updated_at": "2026-11-13T21:06:35Z",
+        "upstream_digest_verified": true
+      },
+      "author": "Nexrem",
+      "canonical_repo_url": "https://github.com/souldbminerr/90DNS-Tester",
+      "channel": "stable",
+      "default_target_rel": "switch/90DNS-Tester/Switch_90DNS_tester.nro",
+      "github_repo_id": 1457097069,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T00:10:38Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "1.0.5",
+      "normalized_author": "nexrem",
+      "normalized_title": "90dns testing utility",
+      "oun0_version": 1,
+      "package_id": "90dns-tester",
+      "platform": "switch2",
+      "published_at": "2026-11-13T21:06:38Z",
+      "release_id": 444738505,
+      "release_tag": "1.0.5-Ounce",
+      "release_title": "90DNS-Tester 1.0.5-Ounce",
+      "repo_slug": "souldbminerr/90DNS-Tester",
+      "title": "90DNS Testing Utility"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/chiaki-ng/akira-ounce/releases/download/v1.0.5/akira-ounce-1.0.5.zip",
+        "id": 804421187,
+        "name": "akira-ounce-1.0.5.zip",
+        "sha256": "3cb8bb621e8901c256ded39b90a34ab0cd34b587ce68e58b3f21018cf6ae8ab5",
+        "size": 11220652,
+        "updated_at": "2026-11-28T12:06:09Z",
+        "upstream_digest_verified": true
+      },
+      "author": "xlanor, streetpea, kkwong, the chiaki-ng project",
+      "canonical_repo_url": "https://github.com/chiaki-ng/akira-ounce",
+      "channel": "stable",
+      "default_target_rel": "switch/akira.nro",
+      "github_repo_id": 1457151160,
+      "install_type": "single_nro_zip",
+      "last_verified_at": "2026-11-29T00:10:38Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "1.0.5",
+      "normalized_author": "xlanor, streetpea, kkwong, the chiaki-ng project",
+      "normalized_title": "akira",
+      "oun0_version": 1,
+      "package_id": "akira-ounce",
+      "platform": "switch2",
+      "published_at": "2026-11-28T11:47:38Z",
+      "release_id": 461519158,
+      "release_tag": "v1.0.5",
+      "release_title": "v1.0.5",
+      "repo_slug": "chiaki-ng/akira-ounce",
+      "title": "Akira",
+      "zip_nro": {
+        "member_path": "switch/akira.nro",
+        "sha256": "3f7f27ffc6e86bda0fb11e8579710f1bbf016e8198681904d832794778a7625c",
+        "size": 23195068
+      }
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/s8n/blacklist-tool/releases/download/v1.1.0/blacklist-tool-switch2.nro",
+        "id": 762990084,
+        "name": "blacklist-tool-switch2.nro",
+        "sha256": "4f49a482668fa2560188c4cb409534e9c802a3e273d2e9a4fc057966f3b7d381",
+        "size": 477381,
+        "updated_at": "2026-11-18T10:42:26Z",
+        "upstream_digest_verified": true
+      },
+      "author": "ave",
+      "canonical_repo_url": "https://github.com/s8n/blacklist-tool",
+      "channel": "stable",
+      "default_target_rel": "switch/blacklist-tool/blacklist-tool-switch2.nro",
+      "github_repo_id": 1456094176,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T00:10:38Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "1.1",
+      "normalized_author": "ave",
+      "normalized_title": "blacklist-tool",
+      "oun0_version": 1,
+      "package_id": "blacklist-tool",
+      "platform": "switch2",
+      "published_at": "2026-11-18T00:20:21Z",
+      "release_id": 449361147,
+      "release_tag": "v1.1.0",
+      "release_title": "blacklist-tool v1.1",
+      "repo_slug": "s8n/blacklist-tool",
+      "title": "blacklist-tool"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/wowilookgood/Checkpoint/releases/download/v5.3.0-switch2-1/Checkpoint-hen.nro",
+        "id": 745861119,
+        "name": "Checkpoint-hen.nro",
+        "sha256": "aa11bf9567b5469bd8a2479e2060c8be1c4beb3f82cb4370233f68e5cab58fc2",
+        "size": 21280085,
+        "updated_at": "2026-11-14T01:23:39Z",
+        "upstream_digest_verified": true
+      },
+      "author": "Bernardo Giordano, FlagBrew",
+      "canonical_repo_url": "https://github.com/wowilookgood/Checkpoint",
+      "channel": "stable",
+      "default_target_rel": "switch/Checkpoint/Checkpoint-hen.nro",
+      "github_repo_id": 1457269853,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T00:10:38Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "5.3.0",
+      "normalized_author": "bernardo giordano, flagbrew",
+      "normalized_title": "checkpoint",
+      "oun0_version": 1,
+      "package_id": "checkpoint",
+      "platform": "switch2",
+      "published_at": "2026-11-14T01:23:40Z",
+      "release_id": 444913835,
+      "release_tag": "v5.3.0-switch2-1",
+      "release_title": "Checkpoint 5.3.0 for Switch 2 homebrew, build 1",
+      "repo_slug": "wowilookgood/Checkpoint",
+      "title": "Checkpoint"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/davidkalil10/eden-nx2/releases/download/v0.1.16/eden-switch2.nro",
+        "id": 781707874,
+        "name": "eden-switch2.nro",
+        "sha256": "c85aa054c3e46a3be7f763617014e314363f152ea1cb50fd740199e027b17b37",
+        "size": 43582499,
+        "updated_at": "2026-11-23T05:46:47Z",
+        "upstream_digest_verified": true
+      },
+      "author": "davidkalil10 (ko-fi.com/davidkalil10)",
+      "canonical_repo_url": "https://github.com/davidkalil10/eden-nx2",
+      "channel": "stable",
+      "default_target_rel": "switch/Eden-NX2/eden-switch2.nro",
+      "github_repo_id": 1464941702,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T00:10:38Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "0.1.16",
+      "normalized_author": "davidkalil10 (ko-fi.com/davidkalil10)",
+      "normalized_title": "eden-nx2",
+      "oun0_version": 1,
+      "package_id": "eden-nx2",
+      "platform": "switch2",
+      "published_at": "2026-11-23T05:46:48Z",
+      "release_id": 455033087,
+      "release_tag": "v0.1.16",
+      "release_title": "Eden-NX2 v0.1.16 (Nintendo Switch 2)",
+      "repo_slug": "davidkalil10/eden-nx2",
+      "title": "Eden-NX2"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/Olmectron/eden-switch2-poc/releases/download/v0.7.0/eden.nro",
+        "id": 773582578,
+        "name": "eden.nro",
+        "sha256": "6e690fcf5f6942bf52bbf1d455d344f3c8fd42309dcda9cc11f71bfcc691877c",
+        "size": 42547397,
+        "updated_at": "2026-11-20T22:35:03Z",
+        "upstream_digest_verified": true
+      },
+      "author": "Eden Emulator Project",
+      "canonical_repo_url": "https://github.com/Olmectron/eden-switch2-poc",
+      "channel": "prerelease",
+      "default_target_rel": "switch/Eden-Switch2-POC/eden.nro",
+      "github_repo_id": 1465366220,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T00:10:38Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "0.0.0-poc",
+      "normalized_author": "eden emulator project",
+      "normalized_title": "eden",
+      "oun0_version": 1,
+      "package_id": "eden-switch2-poc",
+      "platform": "switch2",
+      "published_at": "2026-11-20T22:35:04Z",
+      "release_id": 453246484,
+      "release_tag": "v0.7.0",
+      "release_title": "0.7.0 (proof of concept)",
+      "repo_slug": "Olmectron/eden-switch2-poc",
+      "title": "Eden"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/thedavidweng/kailocale/releases/download/v0.1.1/KaiLocale.nro",
+        "id": 790537439,
+        "name": "KaiLocale.nro",
+        "sha256": "5d1c92bed97978d747e80b3f3714b8788e3fbc5333bcbb174d0dd5b2a0f93983",
+        "size": 2938427,
+        "updated_at": "2026-11-25T07:28:49Z",
+        "upstream_digest_verified": true
+      },
+      "author": "thedavidweng",
+      "canonical_repo_url": "https://github.com/thedavidweng/kailocale",
+      "channel": "stable",
+      "default_target_rel": "switch/KaiLocale/KaiLocale.nro",
+      "github_repo_id": 1471176328,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T00:10:38Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "0.1.1",
+      "normalized_author": "thedavidweng",
+      "normalized_title": "kailocale",
+      "oun0_version": 1,
+      "package_id": "kailocale",
+      "platform": "switch2",
+      "published_at": "2026-11-25T07:28:49Z",
+      "release_id": 457778009,
+      "release_tag": "v0.1.1",
+      "release_title": "KaiLocale v0.1.1",
+      "repo_slug": "thedavidweng/kailocale",
+      "title": "KaiLocale"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/mizuiroame/kaiplayer/releases/download/v1.8.0/KaiPlayer.nro",
+        "id": 798898592,
+        "name": "KaiPlayer.nro",
+        "sha256": "9e87e62212377ac8bd2ff713ba58b217140ccb015beeb476648a1cba7e96c88c",
+        "size": 20901681,
+        "updated_at": "2026-11-27T04:04:37Z",
+        "upstream_digest_verified": true
+      },
+      "author": "Mizuiro",
+      "canonical_repo_url": "https://github.com/mizuiroame/kaiplayer",
+      "channel": "stable",
+      "default_target_rel": "switch/KaiPlayer/KaiPlayer.nro",
+      "github_repo_id": 1459225980,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T00:10:38Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "1.8.0",
+      "normalized_author": "mizuiro",
+      "normalized_title": "kaiplayer",
+      "oun0_version": 1,
+      "package_id": "kaiplayer",
+      "platform": "switch2",
+      "published_at": "2026-11-27T04:04:38Z",
+      "release_id": 460153034,
+      "release_tag": "v1.8.0",
+      "release_title": "KaiPlayer 1.8.0",
+      "repo_slug": "mizuiroame/kaiplayer",
+      "title": "KaiPlayer"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/Sank-kab/KaiTube/releases/download/v0.0.2-beta/KaiTube-beta0.0.2.nro",
+        "id": 746473247,
+        "name": "KaiTube-beta0.0.2.nro",
+        "sha256": "6c6b57dbf16629d864135761f31c9f4410fdef9ffd66db7ff0af47a08e2c5c6a",
+        "size": 47938914,
+        "updated_at": "2026-11-14T05:53:52Z",
+        "upstream_digest_verified": true
+      },
+      "author": "Sank-kab",
+      "canonical_repo_url": "https://github.com/Sank-kab/KaiTube",
+      "channel": "rolling",
+      "default_target_rel": "switch/KaiTube/KaiTube.nro",
+      "github_repo_id": 1457307118,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T00:10:38Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "beta0.0.2",
+      "normalized_author": "sank-kab",
+      "normalized_title": "kaitube",
+      "oun0_version": 1,
+      "package_id": "kaitube",
+      "platform": "switch2",
+      "published_at": "2026-11-14T05:53:57Z",
+      "release_id": 445054255,
+      "release_tag": "v0.0.2-beta",
+      "release_title": "KaiTube v0.0.2-beta \u2014 Home Refresh Fix",
+      "repo_slug": "Sank-kab/KaiTube",
+      "title": "KaiTube"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/souldbminerr/switch_internal_speakers_nro/releases/download/v1.0.0-ounce/switch_internal_speakers_nro.nro",
+        "id": 745233388,
+        "name": "switch_internal_speakers_nro.nro",
+        "sha256": "4c2c1eab0f6114122a5216938ff027d70c7e27ded3ab728b35317ba09d1d9bff",
+        "size": 364711,
+        "updated_at": "2026-11-13T21:23:41Z",
+        "upstream_digest_verified": true
+      },
+      "author": "paulocode",
+      "canonical_repo_url": "https://github.com/souldbminerr/switch_internal_speakers_nro",
+      "channel": "stable",
+      "default_target_rel": "switch/switch_internal_speakers_nro/switch_internal_speakers_nro.nro",
+      "github_repo_id": 1455863427,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T00:10:38Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "1.0.0",
+      "normalized_author": "paulocode",
+      "normalized_title": "switch_internal_speakers_nro",
+      "oun0_version": 1,
+      "package_id": "switch-internal-speakers",
+      "platform": "switch2",
+      "published_at": "2026-11-13T21:23:43Z",
+      "release_id": 444752875,
+      "release_tag": "v1.0.0-ounce",
+      "release_title": "ounce",
+      "repo_slug": "souldbminerr/switch_internal_speakers_nro",
+      "title": "switch_internal_speakers_nro"
+    }
+  ],
+  "schema_version": 1
+}

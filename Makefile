@@ -26,7 +26,7 @@ INCLUDES	:=	include src third_party/yyjson
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 
 .PHONY: all switch2 host-test host-test-sanitizers test docker-image docker-build audit release clean clean-host
-.PHONY: nro-inspect
+.PHONY: nro-inspect host-test-native
 
 ifeq ($(strip $(DEVKITPRO)),)
 all: host-test
@@ -48,7 +48,11 @@ $(YYJSON_OBJ): third_party/yyjson/yyjson.c third_party/yyjson/yyjson.h Makefile
 	@mkdir -p $(HOST_BUILD)
 	$(HOST_CC) $(HOST_CFLAGS) -Wno-unused-const-variable -c third_party/yyjson/yyjson.c -o $(YYJSON_OBJ)
 
-host-test: nro-inspect
+host-test: host-test-native
+	python3 -m tools.catalog.schema_validator --check-repo-files --catalog catalog/v1/catalog.json
+	python3 -m unittest discover -s tests -p 'test_*.py'
+
+host-test-native: nro-inspect
 	@mkdir -p $(HOST_BUILD)/objs
 	@pids=""; for src in $(CORE_SRCS); do \
 		obj=$(HOST_BUILD)/objs/$$(basename $$src .cpp).o; \
@@ -65,8 +69,6 @@ host-test: nro-inspect
 		$$bin || exit 1; \
 	done
 	python3 tests/test_nro_inspect.py $(HOST_BUILD)/nro-inspect
-	python3 -m tools.catalog.schema_validator --check-repo-files
-	python3 -m unittest discover -s tests -p 'test_catalog_*.py'
 
 host-test-sanitizers:
 	@mkdir -p $(HOST_BUILD)/objs_asan $(HOST_BUILD)/objs_tsan

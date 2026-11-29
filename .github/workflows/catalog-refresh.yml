@@ -1,0 +1,80 @@
+name: Catalog Refresh
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: catalog-refresh-pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build the host NRO inspector
+        run: make nro-inspect
+
+      - name: Restore inspections and the last published catalog
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            .cache/catalog-inspection.json
+            .cache/previous-catalog.json
+          key: catalog-refresh-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: catalog-refresh-v1-
+
+      - name: Refresh and validate the catalog
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          previous=catalog/v1/catalog.json
+          if [ -f .cache/previous-catalog.json ]; then
+            previous=.cache/previous-catalog.json
+          fi
+          python3 -m tools.catalog.refresh \
+            --sources catalog/sources.json \
+            --overrides catalog/overrides.json \
+            --previous-catalog "$previous" \
+            --cache-file .cache/catalog-inspection.json \
+            --nro-inspect-bin build-host/nro-inspect \
+            --output dist/pages/v1/catalog.json
+          python3 -m tools.catalog.schema_validator --catalog dist/pages/v1/catalog.json
+
+      - uses: actions/configure-pages@v5
+        if: github.ref == 'refs/heads/main'
+
+      - uses: actions/upload-pages-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: dist/pages
+
+      - uses: actions/deploy-pages@v4
+        if: github.ref == 'refs/heads/main'
+        id: deployment
+
+      - name: Save the published catalog as the next refresh baseline
+        if: github.ref == 'refs/heads/main'
+        run: cp dist/pages/v1/catalog.json .cache/previous-catalog.json
+
+      - name: Save verified inspections and the published catalog
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            .cache/catalog-inspection.json
+            .cache/previous-catalog.json
+          key: catalog-refresh-v1-${{ github.run_id }}-${{ github.run_attempt }}

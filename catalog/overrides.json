@@ -1,4 +1,59 @@
 {
   "schema_version": 1,
-  "overrides": {}
+  "overrides": {
+    "90dns-tester": {
+      "default_target_rel": "switch/90DNS-Tester/Switch_90DNS_tester.nro"
+    },
+    "akira-ounce": {
+      "install_type": "single_nro_zip",
+      "asset_glob": "akira-ounce-*[0-9].zip",
+      "zip_nro_member": "switch/akira.nro",
+      "default_target_rel": "switch/akira.nro"
+    },
+    "blacklist-tool": {
+      "default_target_rel": "switch/blacklist-tool/blacklist-tool-switch2.nro"
+    },
+    "checkpoint": {
+      "default_target_rel": "switch/Checkpoint/Checkpoint-hen.nro"
+    },
+    "eden-nx2": {
+      "default_target_rel": "switch/Eden-NX2/eden-switch2.nro"
+    },
+    "eden-switch2-poc": {
+      "channel": "prerelease",
+      "default_target_rel": "switch/Eden-Switch2-POC/eden.nro"
+    },
+    "kailocale": {
+      "asset_glob": "KaiLocale.nro",
+      "default_target_rel": "switch/KaiLocale/KaiLocale.nro"
+    },
+    "kaiplayer": {
+      "default_target_rel": "switch/KaiPlayer/KaiPlayer.nro"
+    },
+    "kaitube": {
+      "channel": "rolling",
+      "asset_glob": "KaiTube-*.nro",
+      "default_target_rel": "switch/KaiTube/KaiTube.nro"
+    },
+    "switch-internal-speakers": {
+      "default_target_rel": "switch/switch_internal_speakers_nro/switch_internal_speakers_nro.nro"
+    }
+  },
+  "excluded_repos": {
+    "nerdsmcgee/kaihen-ftpd-plugin": {
+      "reason": "Background plugin."
+    },
+    "nerdsmcgee/retroarch-s2": {
+      "reason": "Requires a Contract 2 managed-resource archive."
+    },
+    "ouncebrew/kaihen": {
+      "reason": "Protected runtime. Reviewed only for read-only release fingerprints."
+    },
+    "ouncebrew/ounce-hbmenu": {
+      "reason": "Protected homebrew menu."
+    },
+    "souldbminerr/openrct2-switch": {
+      "reason": "Requires a Contract 2 managed-resource archive."
+    }
+  }
 }

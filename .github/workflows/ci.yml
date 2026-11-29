@@ -22,16 +22,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Run deterministic host tests
-        run: make host-test
-
-      - name: Build and verify nro-inspect host CLI
-        run: make nro-inspect && python3 tests/test_nro_inspect.py
+      - name: Run native host tests and verify nro-inspect
+        run: make host-test-native
 
       - name: Validate catalog schema, registry, and Python unit tests
         run: |
-          python3 -m tools.catalog.schema_validator --check-repo-files
-          python3 -m unittest discover -s tests -p 'test_catalog_*.py' -v
+          python3 -m tools.catalog.schema_validator --check-repo-files --catalog catalog/v1/catalog.json
+          python3 -m unittest discover -s tests -p 'test_*.py' -v
 
       - name: Run ASan, UBSan, and TSan host checks
         run: make host-test-sanitizers
