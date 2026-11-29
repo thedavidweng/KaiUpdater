@@ -103,7 +103,11 @@ std::string catalog_json(std::string_view generated_at, std::string_view verifie
             "canonical_repo_url":"https://github.com/ouncebrew/kaihen",
             "releases":[{
                 "tag":"1","published_at":"2026-11-12T18:00:00Z","layout":"flat_legacy",
-                "required_files":{"game/main":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+                "required_files":{
+                    "game/main":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                    "hen/main":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                    "ro/main":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                },
                 "optional_files":{"hbmenu.nro":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
             }]
         }
@@ -290,6 +294,9 @@ void test_candidate_rejections(const std::filesystem::path& build_dir) {
         {"2026-11-12T17:59:59Z", "2026-11-31T17:59:59Z"},
         {"game/main", "game/../main"},
         {"game/main", "game/BOOTSTRAP.BIN"},
+        {"\"ro/main\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"",
+         "\"extra/main\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\""},
+        {",\n                    \"ro/main\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"", ""},
         {"\"optional_files\":{\"hbmenu.nro\"", "\"optional_files\":{},\"body\":{\"hbmenu.nro\""},
     };
     for (const auto& [from, to] : invalid_fields) {

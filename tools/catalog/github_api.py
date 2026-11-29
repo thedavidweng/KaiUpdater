@@ -9,6 +9,7 @@ from http.client import HTTPException
 import json
 from pathlib import Path
 import re
+import threading
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -136,8 +137,20 @@ class GitHubClient:
         self.rest_cache = rest_cache
         self.api_opener = build_opener(AllowedRedirects(API_HOSTS))
         self.asset_opener = build_opener(AllowedRedirects(ASSET_HOSTS))
+        self._owner_thread = threading.current_thread()
+        self._tls = threading.local()
+        self._lock = threading.Lock()
         self.binary_downloads = 0
         self.manifest_downloads = 0
+
+    def _thread_asset_opener(self):
+        if threading.current_thread() is self._owner_thread:
+            return self.asset_opener
+        opener = getattr(self._tls, "asset_opener", None)
+        if opener is None:
+            opener = build_opener(AllowedRedirects(ASSET_HOSTS))
+            self._tls.asset_opener = opener
+        return opener
 
     def _request_json(self, url: str, data: bytes | None = None, cached: dict | None = None):
         require_https_host(url, API_HOSTS)
@@ -304,14 +317,15 @@ class GitHubClient:
                  *, manifest: bool = False) -> tuple[int, str]:
         require_https_host(url, ASSET_HOSTS)
         request = Request(url, headers={"User-Agent": "KaiUpdater-catalog"})
-        if manifest:
-            self.manifest_downloads += 1
-        else:
-            self.binary_downloads += 1
+        with self._lock:
+            if manifest:
+                self.manifest_downloads += 1
+            else:
+                self.binary_downloads += 1
         digest = hashlib.sha256()
         size = 0
         try:
-            with self.asset_opener.open(request, timeout=TIMEOUT) as response:
+            with self._thread_asset_opener().open(request, timeout=TIMEOUT) as response:
                 length = response.headers.get("Content-Length")
                 if length is not None and int(length) > max_bytes:
                     raise GitHubError("artifact exceeds byte cap")

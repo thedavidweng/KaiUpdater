@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from fnmatch import fnmatchcase
 import hashlib
@@ -14,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import zipfile
 import zlib
 
@@ -190,27 +192,39 @@ def fingerprint_zip(path: Path) -> dict:
         if prefixed:
             members = {name.removeprefix("sdcard/"): info for name, info in members.items()
                        if name.startswith("sdcard/")}
-            core = {f"kaihen/bin/{path}" for path in CORE_COMPONENTS} | {"kaihen/bin/hbloader.nsp"}
+            expected_core = {f"kaihen/bin/{path}" for path in CORE_COMPONENTS}
         else:
-            core = CORE_COMPONENTS | {"programs/hbloader.nsp"}
+            expected_core = set(CORE_COMPONENTS)
 
-        required = {name: member_hash(archive, members[name]) for name in sorted(core & members.keys())}
-        if not required:
-            raise InvalidArtifact("kaiHEN ZIP contains no recognized core runtime binaries")
+        missing_core = sorted(expected_core - members.keys())
+        if missing_core:
+            raise InvalidArtifact(f"kaiHEN ZIP missing required core runtime components: {', '.join(missing_core)}")
+        required = {name: member_hash(archive, members[name]) for name in sorted(expected_core)}
         optional = {"hbmenu.nro": member_hash(archive, members["hbmenu.nro"])} if "hbmenu.nro" in members else {}
         return {"layout": "sdcard_prefixed" if prefixed else "flat_legacy",
                 "required_files": required, "optional_files": optional}
 
 
 class Inspector:
-    def __init__(self, client: GitHubClient, binary: Path, cache: dict, directory: Path, now: datetime):
+    def __init__(self, client: GitHubClient, binary: Path, cache: dict, directory: Path, now: datetime,
+                 *, cache_path: Path | None = None):
         self.client = client
         self.binary = binary.resolve()
         self.cache = cache
+        self.cache_path = cache_path
         self.directory = directory
         self.now = now
+        self._lock = threading.Lock()
+        self._scratch_seq = 0
         version = subprocess.run([self.binary, "--version"], check=True, capture_output=True, timeout=10)
         self.parser_version = json.loads(version.stdout)["parser_version"]
+
+    def _scratch_dir(self) -> Path:
+        with self._lock:
+            self._scratch_seq += 1
+            scratch = self.directory / f"work-{self._scratch_seq}"
+        scratch.mkdir(parents=True, exist_ok=True)
+        return scratch
 
     def _cached(self, cache: dict, key: str, digest: str):
         item = cache.get(key)
@@ -231,45 +245,56 @@ class Inspector:
         manifests = checksum_assets(release, asset)
         manifest_key = [[item.id, item.name, item.size, item.updated_at, upstream_sha256(item)]
                         for item in manifests]
-        cache = self.cache.setdefault("inspections", {})
-        cached = self._cached(cache, key, upstream)
+        with self._lock:
+            cache = self.cache.setdefault("inspections", {})
+            cached = self._cached(cache, key, upstream)
 
         expected = {upstream} if upstream else set()
         if cached is not None and cached.get("manifests") == manifest_key and all(item[-1] for item in manifest_key):
             return cached["value"]
-        for manifest in manifests:
-            digest = upstream_sha256(manifest)
-            manifest_path = self.directory / "checksums"
-            verified_download(self.client, manifest, manifest_path, {digest} if digest else set(), manifest=True)
-            expected.update(manifest_hashes(manifest_path.read_text(encoding="utf-8-sig"), manifest, asset))
-        if len(expected) > 1 or (expected and cached is not None and expected != {cached["value"]["sha256"]}):
-            raise InvalidArtifact("conflicting upstream checksums")
-        if cached is not None:
-            cached["manifests"] = manifest_key
-            cached["value"]["upstream_digest_verified"] = bool(expected)
-            return cached["value"]
+        scratch = self._scratch_dir()
+        try:
+            for index, manifest in enumerate(manifests):
+                digest = upstream_sha256(manifest)
+                manifest_path = scratch / f"checksums-{index}"
+                verified_download(self.client, manifest, manifest_path, {digest} if digest else set(), manifest=True)
+                expected.update(manifest_hashes(manifest_path.read_text(encoding="utf-8-sig"), manifest, asset))
+            if len(expected) > 1 or (expected and cached is not None and expected != {cached["value"]["sha256"]}):
+                raise InvalidArtifact("conflicting upstream checksums")
+            if cached is not None:
+                with self._lock:
+                    cached["manifests"] = manifest_key
+                    cached["value"]["upstream_digest_verified"] = bool(expected)
+                return cached["value"]
 
-        member = override.get("zip_nro_member")
-        path = self.directory / ("asset.zip" if member else "asset.nro")
-        _, sha256 = verified_download(self.client, asset, path, expected)
-        inspection = {"sha256": sha256, "upstream_digest_verified": bool(expected)}
-        size, nro_digest = asset.size, sha256
-        if member:
-            nro_path = self.directory / "member.nro"
-            size, nro_digest = extract_nro(path, member, nro_path)
-            path = nro_path
-            inspection["zip_nro"] = {"member_path": member, "size": size, "sha256": nro_digest}
+            member = override.get("zip_nro_member")
+            path = scratch / ("asset.zip" if member else "asset.nro")
+            _, sha256 = verified_download(self.client, asset, path, expected)
+            inspection = {"sha256": sha256, "upstream_digest_verified": bool(expected)}
+            size, nro_digest = asset.size, sha256
+            if member:
+                nro_path = scratch / "member.nro"
+                size, nro_digest = extract_nro(path, member, nro_path)
+                path = nro_path
+                inspection["zip_nro"] = {"member_path": member, "size": size, "sha256": nro_digest}
 
-        result = subprocess.run([self.binary, path], capture_output=True, timeout=30)
-        meta = json.loads(result.stdout)
-        if (result.returncode or not all(meta[field] is True for field in ("valid_nro", "valid_aset", "valid_nacp"))
-                or meta["platform"] != "switch2" or not meta["display_version"].strip()
-                or meta["file_size"] != size or meta["sha256"] != nro_digest
-                or meta["parser_version"] != self.parser_version):
-            raise InvalidArtifact(f"NRO failed Switch 2 inspection ({meta['platform']}, {meta['error_code']})")
-        inspection["metadata"] = meta
-        cache[key] = {"verified_at": timestamp(self.now), "value": inspection, "manifests": manifest_key}
-        return inspection
+            result = subprocess.run([self.binary, path], capture_output=True, timeout=30)
+            meta = json.loads(result.stdout)
+            if (result.returncode or not all(meta[field] is True for field in ("valid_nro", "valid_aset", "valid_nacp"))
+                    or meta["platform"] != "switch2" or not meta["display_version"].strip()
+                    or meta["file_size"] != size or meta["sha256"] != nro_digest
+                    or meta["parser_version"] != self.parser_version):
+                raise InvalidArtifact(f"NRO failed Switch 2 inspection ({meta['platform']}, {meta['error_code']})")
+            inspection["metadata"] = meta
+            with self._lock:
+                cache[key] = {"verified_at": timestamp(self.now), "value": inspection, "manifests": manifest_key}
+                if self.cache_path is not None:
+                    write_json_atomic(self.cache_path, self.cache)
+            return inspection
+        finally:
+            for item in scratch.glob("*"):
+                item.unlink(missing_ok=True)
+            scratch.rmdir()
 
     def fingerprint(self, release: Release, asset: Asset) -> dict:
         upstream = upstream_sha256(asset)
@@ -402,7 +427,7 @@ def catalog_document(now: datetime, packages: list, fingerprints: list) -> dict:
                        "canonical_repo_url": f"https://github.com/{KAIHEN_SLUG}", "releases": fingerprints}}
 
 
-def refresh(sources: dict, rules: dict, previous: dict, inspector: Inspector) -> dict:
+def refresh(sources: dict, rules: dict, previous: dict, inspector: Inspector, *, workers: int = 1) -> dict:
     overrides = rules["overrides"]
     approved = []
     for source in sources["sources"]:
@@ -412,13 +437,19 @@ def refresh(sources: dict, rules: dict, previous: dict, inspector: Inspector) ->
             approved.append((source, override))
     slugs = list(dict.fromkeys(source["repo_slug"] for source, _ in approved))
     repos = inspector.client.repositories([*slugs, KAIHEN_SLUG])
-    packages = []
     previous_packages = {record["package_id"]: record for record in previous.get("packages", [])}
-    for source, override in approved:
-        record = refresh_package(source, override, repos[source["repo_slug"]],
-                                 previous_packages.get(source["package_id"]), inspector)
-        if record is not None:
-            packages.append(record)
+
+    def inspect_one(item: tuple[dict, dict]) -> dict | None:
+        source, override = item
+        return refresh_package(source, override, repos[source["repo_slug"]],
+                               previous_packages.get(source["package_id"]), inspector)
+
+    if workers > 1 and len(approved) > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(approved))) as pool:
+            results = list(pool.map(inspect_one, approved))
+    else:
+        results = [inspect_one(item) for item in approved]
+    packages = [record for record in results if record is not None]
     previous_kaihen = previous.get("kaihen", {})
     fingerprints = refresh_kaihen(
         repos[KAIHEN_SLUG],
@@ -455,14 +486,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache-file", type=Path, default=Path("build-host/catalog-inspection.json"))
     parser.add_argument("--nro-inspect-bin", type=Path, default=Path("build-host/nro-inspect"))
     parser.add_argument("--output", type=Path, default=Path("catalog/v1/catalog.json"))
+    parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--use-gh-auth", action="store_true")
     args = parser.parse_args(argv)
 
+    cache: dict | None = None
     try:
         inputs = {args.sources.resolve(), args.overrides.resolve()}
         outputs = {args.cache_file.resolve(), args.output.resolve()}
         if inputs & outputs or len(outputs) != 2:
             raise InvalidArtifact("catalog output and cache must be separate from each other and the review inputs")
+        if args.workers < 1:
+            raise InvalidArtifact("--workers must be >= 1")
         sources, rules = read_json(args.sources), read_json(args.overrides)
         require_valid(schema_validator.validate_sources(sources))
         require_valid(schema_validator.validate_overrides(rules, {item["package_id"] for item in sources["sources"]}))
@@ -476,13 +511,19 @@ def main(argv: list[str] | None = None) -> int:
                                    text=True, timeout=10).stdout.strip()
         client = GitHubClient(token, cache.setdefault("rest", {}))
         with tempfile.TemporaryDirectory(prefix="catalog-refresh-") as directory:
-            inspector = Inspector(client, args.nro_inspect_bin, cache, Path(directory), datetime.now(timezone.utc))
-            catalog = refresh(sources, rules, previous, inspector)
-        write_json_atomic(args.cache_file, cache)
+            inspector = Inspector(client, args.nro_inspect_bin, cache, Path(directory), datetime.now(timezone.utc),
+                                  cache_path=args.cache_file)
+            catalog = refresh(sources, rules, previous, inspector, workers=args.workers)
         write_json_atomic(args.output, catalog)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         report("catalog refresh failed", exc)
         return 1
+    finally:
+        if cache is not None:
+            try:
+                write_json_atomic(args.cache_file, cache)
+            except OSError:
+                pass
 
     print(f"{len(catalog['packages'])} packages, {len(catalog['kaihen']['releases'])} kaiHEN fingerprints, "
           f"{client.binary_downloads} binary downloads, {client.manifest_downloads} checksum downloads")

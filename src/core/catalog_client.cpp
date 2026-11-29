@@ -321,10 +321,12 @@ bool parse_package(yyjson_val* object, const std::string& path,
 }
 
 bool parse_fingerprint_files(const CatalogFields& release, const char* field,
-                             std::map<std::string, std::string>& files) {
+                             std::map<std::string, std::string>& files, bool non_empty) {
     auto* object = release.get(field);
-    if (!yyjson_is_obj(object) || yyjson_obj_size(object) == 0) {
-        return release.reject(field, "expected a non-empty path-to-SHA-256 map");
+    if (!yyjson_is_obj(object) || (non_empty && yyjson_obj_size(object) == 0)) {
+        return release.reject(field, non_empty
+            ? "expected a non-empty path-to-SHA-256 map"
+            : "expected a path-to-SHA-256 map");
     }
     std::size_t index, count;
     yyjson_val *key, *value;
@@ -335,6 +337,21 @@ bool parse_fingerprint_files(const CatalogFields& release, const char* field,
             !sha256_valid(digest) || !files.try_emplace(std::string(path), digest).second) {
             return release.reject(field, "invalid or duplicate fingerprint path or digest");
         }
+    }
+    return true;
+}
+
+bool complete_kaihen_core_files(KaihenLayout layout, const std::map<std::string, std::string>& files) {
+    constexpr std::string_view prefixed[] = {
+        "kaihen/bin/game/main", "kaihen/bin/hen/main", "kaihen/bin/ro/main",
+    };
+    constexpr std::string_view legacy[] = {"game/main", "hen/main", "ro/main"};
+    const auto expected = layout == KaihenLayout::SdcardPrefixed
+        ? std::span<const std::string_view>(prefixed)
+        : std::span<const std::string_view>(legacy);
+    if (files.size() != expected.size()) return false;
+    for (const auto path : expected) {
+        if (!files.contains(std::string(path))) return false;
     }
     return true;
 }
@@ -363,14 +380,17 @@ bool parse_kaihen(yyjson_val* object, KaihenMetadata& kaihen, std::string& error
         if (!release.closed({"tag", "published_at", "layout", "required_files", "optional_files"}) ||
             !release.string("tag", fingerprint.tag, 1, 128) ||
             !release.timestamp("published_at", fingerprint.published_at_epoch) ||
-            !parse_fingerprint_files(release, "required_files", fingerprint.required_files) ||
-            !parse_fingerprint_files(release, "optional_files", fingerprint.optional_files)) {
+            !parse_fingerprint_files(release, "required_files", fingerprint.required_files, true) ||
+            !parse_fingerprint_files(release, "optional_files", fingerprint.optional_files, false)) {
             return false;
         }
         const auto layout = json_string(release.get("layout"));
         if (layout == "flat_legacy") fingerprint.layout = KaihenLayout::FlatLegacy;
         else if (layout == "sdcard_prefixed") fingerprint.layout = KaihenLayout::SdcardPrefixed;
         else return release.reject("layout", "expected flat_legacy or sdcard_prefixed");
+        if (!complete_kaihen_core_files(fingerprint.layout, fingerprint.required_files)) {
+            return release.reject("required_files", "expected complete core component set (ro, hen, game) for layout");
+        }
         kaihen.releases.push_back(std::move(fingerprint));
     }
     return true;

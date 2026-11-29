@@ -81,6 +81,7 @@ private:
     void open_batch_confirm();
     void open_notes_modal();
     void open_diagnostics();
+    void render_diagnostics_modal();
     void open_asset_picker(std::size_t index);
     void confirm_pending_action();
     void ensure_selection_visible();

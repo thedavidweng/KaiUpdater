@@ -12,7 +12,7 @@
 namespace kaiupdater {
 
 /// Read-only snapshot of a live libkaihen session. Host tests fill this
-/// directly; Switch2PlatformServices fills it from <kaihen.h> later.
+/// directly; Switch2PlatformServices fills it from <kaihen.h>.
 struct KaihenRuntimeStatus {
     bool queried = false;
     bool ro_session_available = false;
@@ -27,11 +27,11 @@ struct KaihenRuntimeStatus {
 };
 
 enum class SdFingerprintVerdict {
-    NotFoundOnSd,
-    CatalogUnavailable,
-    MatchedRelease,
-    AmbiguousReleaseSet,
-    ModifiedOrUnknown,
+    Missing,
+    Mixed,
+    Unknown,
+    Matched,
+    Ambiguous,
 };
 
 enum class HbmenuStatus {
@@ -48,24 +48,37 @@ enum class KaihenUpstreamComparison {
 };
 
 enum class SystemJsonStatus {
-    Absent,
-    Valid,
-    MissingLibraries,
-    MalformedJson,
+    Unverified,
+    Missing,
+    Malformed,
+    ChecksumMismatch,
+    Verified,
+};
+
+struct KaihenSystemComponent {
+    std::string name;
+    std::string version;
 };
 
 struct KaihenSdDiagnostics {
-    SdFingerprintVerdict fingerprint_verdict = SdFingerprintVerdict::NotFoundOnSd;
+    bool inspected = false;
+    SdFingerprintVerdict fingerprint_verdict = SdFingerprintVerdict::Missing;
     std::optional<KaihenLayout> detected_layout;
     std::vector<std::string> matched_tags;
+    std::vector<std::string> missing_core_files;
+    std::string core_state_detail;
     std::string latest_upstream_tag;
     KaihenUpstreamComparison upstream_comparison = KaihenUpstreamComparison::Unknown;
     HbmenuStatus hbmenu_status = HbmenuStatus::Missing;
     std::string hbmenu_rel_path;
-    SystemJsonStatus system_json_status = SystemJsonStatus::Absent;
+    std::vector<std::string> hbmenu_matched_tags;
+    SystemJsonStatus system_json_status = SystemJsonStatus::Unverified;
+    std::string system_json_version;
     std::string system_json_error;
+    std::vector<KaihenSystemComponent> declared_components;
     std::vector<std::string> declared_shared_libraries;
     std::vector<std::string> missing_shared_libraries;
+    std::vector<std::string> mismatched_shared_libraries;
     std::vector<std::string> present_lib_files;
     std::vector<std::string> present_plugin_files;
 };
@@ -79,10 +92,11 @@ struct KaihenDiagnosticsReport {
     std::string format_system_json_summary() const;
 };
 
-/// Read-only inspection of historical kaiHEN files under `sdmc_root`.
-/// Never writes, stages, or deletes. Never hashes bootstrap.bin.
-/// Missing or replaced hbmenu.nro never downgrades a required-file match
-/// to ModifiedOrUnknown.
+/// Read-only inspection of historical kaiHEN files and official system.json
+/// shared libraries under `sdmc_root`. Never writes, stages, or deletes.
+/// Never hashes bootstrap.bin. Core release candidates are determined solely
+/// from complete required core component sets (`ro`, `hen`, `game`); optional
+/// `hbmenu.nro` provenance is reported independently and never narrows core matches.
 KaihenSdDiagnostics inspect_kaihen_sd_diagnostics(const KaihenMetadata& kaihen_meta,
                                                   const std::filesystem::path& sdmc_root);
 

@@ -41,6 +41,10 @@ ASSET_HOSTS = frozenset({
 CHANNELS = frozenset({"stable", "prerelease", "rolling"})
 OVERRIDE_INSTALL_TYPES = frozenset({"nro", "single_nro_zip", "managed_resource_zip"})
 KAIHEN_LAYOUTS = frozenset({"flat_legacy", "sdcard_prefixed"})
+KAIHEN_REQUIRED_CORE_BY_LAYOUT = {
+    "flat_legacy": frozenset({"game/main", "hen/main", "ro/main"}),
+    "sdcard_prefixed": frozenset({"kaihen/bin/game/main", "kaihen/bin/hen/main", "kaihen/bin/ro/main"}),
+}
 MAX_ASSET_BYTES = 536_870_912
 MIN_ZIP_NRO_BYTES = 128
 
@@ -496,10 +500,19 @@ def _check_kaihen(value: Any, errors: list[str]) -> None:
         if not isinstance(tag, str) or not tag or len(tag) > 128:
             _err(errors, f"{path}.tag", "must be a non-empty string of at most 128 characters")
         _check_rfc3339(rel.get("published_at"), f"{path}.published_at", errors)
-        if rel.get("layout") not in KAIHEN_LAYOUTS:
+        layout = rel.get("layout")
+        if layout not in KAIHEN_LAYOUTS:
             _err(errors, f"{path}.layout", "must be flat_legacy or sdcard_prefixed")
         if "required_files" in rel:
             _check_sha_map(rel["required_files"], f"{path}.required_files", errors, non_empty=True)
+            if isinstance(rel["required_files"], dict) and layout in KAIHEN_REQUIRED_CORE_BY_LAYOUT:
+                expected_keys = KAIHEN_REQUIRED_CORE_BY_LAYOUT[layout]
+                if frozenset(rel["required_files"].keys()) != expected_keys:
+                    _err(
+                        errors,
+                        f"{path}.required_files",
+                        f"must contain exact core component set {sorted(expected_keys)} for layout {layout}",
+                    )
         if "optional_files" in rel:
             _check_sha_map(rel["optional_files"], f"{path}.optional_files", errors, non_empty=False)
 

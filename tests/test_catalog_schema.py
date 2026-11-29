@@ -102,15 +102,23 @@ def _kaihen() -> dict:
                 "tag": "20261117.1",
                 "published_at": "2026-11-17T00:00:00Z",
                 "layout": "flat_legacy",
-                "required_files": {"kaihen/hen.nro": SHA},
+                "required_files": {
+                    "game/main": SHA,
+                    "hen/main": SHA,
+                    "ro/main": SHA,
+                },
                 "optional_files": {"hbmenu.nro": SHA_B},
             },
             {
                 "tag": "20261123",
                 "published_at": "2026-11-23T00:00:00Z",
                 "layout": "sdcard_prefixed",
-                "required_files": {"kaihen/bin/hen/main": SHA},
-                "optional_files": {"switch/hbmenu.nro": SHA_B},
+                "required_files": {
+                    "kaihen/bin/game/main": SHA,
+                    "kaihen/bin/hen/main": SHA,
+                    "kaihen/bin/ro/main": SHA,
+                },
+                "optional_files": {"hbmenu.nro": SHA_B},
             },
         ],
     }
@@ -223,14 +231,19 @@ class CatalogDocumentTests(unittest.TestCase):
             errors = validate_catalog(_catalog([package]))
             self.assertTrue(errors, member)
 
-    def test_bootstrap_forbidden_in_kaihen_maps(self) -> None:
+    def test_bootstrap_and_partial_core_forbidden_in_kaihen_maps(self) -> None:
         for field in ("required_files", "optional_files"):
             document = _catalog([])
-            document["kaihen"]["releases"][0][field] = {"kaihen/bootstrap.bin": SHA}
-            if field == "required_files":
-                document["kaihen"]["releases"][0]["required_files"]["kaihen/hen.nro"] = SHA
+            document["kaihen"]["releases"][0][field]["kaihen/bootstrap.bin"] = SHA
             errors = validate_catalog(document)
             self.assertTrue(any("bootstrap.bin" in item for item in errors), errors)
+
+        for index in (0, 1):
+            partial = _catalog([])
+            first_key = next(iter(partial["kaihen"]["releases"][index]["required_files"]))
+            del partial["kaihen"]["releases"][index]["required_files"][first_key]
+            errors = validate_catalog(partial)
+            self.assertTrue(any("required_files" in item for item in errors), errors)
 
     def test_uniform_eligibility_rejection(self) -> None:
         cases = [

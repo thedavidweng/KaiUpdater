@@ -41,6 +41,7 @@ public:
     void start_unbind_source(std::size_t index) override;
     void start_select_asset(std::size_t index, std::string name) override;
     void start_release_notes(std::size_t index) override;
+    void start_kaihen_diagnostics() override;
     void request_network_reset() override;
     void request_cancel() override;
     void shutdown() override;
@@ -49,7 +50,7 @@ public:
 private:
     struct Task {
         enum class Kind { LoadInventory, CheckAll, InstallIndices, BatchInstall, ResetNetwork,
-                          ConfirmSource, BindSource, RestoreUpstream, ToggleChannel, UnbindSource, SelectAsset, AddApp, ReleaseNotes };
+                          ConfirmSource, BindSource, RestoreUpstream, ToggleChannel, UnbindSource, SelectAsset, AddApp, ReleaseNotes, InspectKaihen };
         Kind kind = Kind::LoadInventory;
         bool force_refresh = false;
         std::vector<std::size_t> indices{};
@@ -68,8 +69,9 @@ private:
     void handle_edit_source(const Task& task);
     void handle_add_app(std::string_view input);
     void handle_release_notes(std::size_t index);
+    void handle_kaihen_diagnostics();
     void rebuild_inventory(bool check_custom, bool force_refresh = false,
-                           std::string_view custom_target = {});
+                           std::string_view custom_target = {}, bool force_rehash = false);
     void publish_inventory(WorkerEvent::Kind kind, bool ok, std::string text,
                            std::optional<std::size_t> focus_index = std::nullopt);
     ManagedAppStatus plan_app(const LocalInventoryItem& local, bool check_custom, bool force_refresh,

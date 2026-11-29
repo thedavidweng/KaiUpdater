@@ -92,7 +92,10 @@ std::string catalog(std::initializer_list<Package> packages) {
     return R"({"schema_version":1,"generated_at":"2099-12-02T00:00:00Z","packages":[)" + rows +
         R"(],"kaihen":{"repo_slug":"ouncebrew/kaihen","github_repo_id":1,"canonical_repo_url":"https://github.com/ouncebrew/kaihen",)"
         R"("releases":[{"tag":"1","published_at":"2099-12-01T00:00:00Z","layout":"flat_legacy",)"
-        R"("required_files":{"game/main":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},"optional_files":{"hbmenu.nro":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}]}})";
+        R"("required_files":{"game/main":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",)"
+        R"("hen/main":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",)"
+        R"("ro/main":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},)"
+        R"("optional_files":{"hbmenu.nro":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}]}})";
 }
 
 class Http final : public HttpClient {
@@ -367,21 +370,40 @@ void test_exact_matches_and_freshness() {
     event = await(worker, Kind::CheckFinished);
     assert(select_batch_update_indices(event.apps).size() == 1);
 
-    // An external change with identical size and mtime bypasses the cache key,
-    // but the transaction hashes the actual destination and refuses promotion.
+    http.snapshot.clear();
+    worker.start_check_all(false);
+    event = await(worker, Kind::CheckFinished);
+    assert(app(event, target).catalog_status == Status::StaleMetadata);
+    assert(select_batch_update_indices(event.apps).empty());
+
+    http.snapshot = catalog({first, second});
+    worker.start_check_all(false);
+    event = await(worker, Kind::CheckFinished);
+    assert(select_batch_update_indices(event.apps).size() == 1);
+
+    // An external change with identical size and mtime retains cached hashes during ordinary
+    // browsing, pre-commit local SHA-256 verification refuses promotion, and explicit refresh
+    // forces authoritative SHA-256 revalidation on disk.
     const auto path = sd.root / target;
     const auto time = fs::last_write_time(path);
     put(path, nro("1.1"));
     fs::last_write_time(path, time);
+    worker.start_load_inventory();
+    const auto browsed = await(worker, Kind::InventoryLoaded);
+    assert(app(browsed, target).local.disk_sha256 == sha256_hex(local));
+
     http.download = remote;
     worker.start_batch_install({index_of(event, target)});
     assert(await(worker, Kind::BatchFinished).failed == 1);
     assert(parse_nro_file(path).display_version == "1.1");
 
-    http.snapshot.clear();
     worker.start_check_all(false);
     event = await(worker, Kind::CheckFinished);
-    assert(app(event, target).catalog_status == Status::StaleMetadata);
+    assert(app(event, target).local.disk_sha256 == sha256_hex(nro("1.1")));
+    assert(app(event, target).local.effective_local_version == "1.1");
+    assert(app(event, target).identity_conflict);
+    assert(app(event, target).catalog_status == Status::SourceConfirmationRequired);
+    assert(app(event, target).binding && app(event, target).binding->repo_slug == first.repo);
     assert(select_batch_update_indices(event.apps).empty());
 }
 
@@ -462,24 +484,32 @@ struct ControllerDriver {
 
 void test_diagnostics_modal_uses_worker_sd_reports() {
     Scratch sd;
-    const auto installed_release = [](std::string_view tag, std::string_view contents) {
+    const auto installed_release = [](std::string_view tag, std::string_view contents, std::string_view menu_tag) {
         return R"({"tag":")" + std::string(tag) +
             R"(","published_at":"2099-12-01T00:00:00Z","layout":"sdcard_prefixed",)"
-            R"("required_files":{"kaihen/bin/hen/main":")" + sha256_hex(contents) +
-            R"("},"optional_files":{"hbmenu.nro":")" + sha256_hex("official hbmenu") + R"("}})";
+            R"("required_files":{"kaihen/bin/game/main":")" + sha256_hex("game-" + std::string(contents)) +
+            R"(","kaihen/bin/hen/main":")" + sha256_hex("hen-" + std::string(contents)) +
+            R"(","kaihen/bin/ro/main":")" + sha256_hex("ro-" + std::string(contents)) +
+            R"("},"optional_files":{"hbmenu.nro":")" + sha256_hex("menu-" + std::string(menu_tag)) + R"("}})";
     };
     auto snapshot = catalog({});
     const auto releases = snapshot.find("\"releases\":[");
     assert(releases != std::string::npos);
     snapshot.resize(releases);
-    snapshot += "\"releases\":[" + installed_release("20261128.1", "new") + "," +
-        installed_release("20261127.1", "shared") + "," + installed_release("20261127", "shared") + "]}}";
+    snapshot += "\"releases\":[" + installed_release("20261128.1", "new", "20261128.1") + "," +
+        installed_release("20261127.1", "shared", "20261127.1") + "," +
+        installed_release("20261127", "shared", "20261127") + "]}}";
     put(sd.config("catalog_v1.json"), snapshot);
-    put(sd.root / "kaihen/bin/hen/main", "new");
-    put(sd.root / "kaihen/system.json", R"({"libraries":["libounce.so.1"]})");
-    put(sd.root / "kaihen/lib/libounce.so.1", "library");
+    put(sd.root / "kaihen/bin/game/main", "game-new");
+    put(sd.root / "kaihen/bin/hen/main", "hen-new");
+    put(sd.root / "kaihen/bin/ro/main", "ro-new");
+    const std::string libounce_bytes = "libounce-binary";
+    put(sd.root / "kaihen/lib/libounce.so.1", libounce_bytes);
+    put(sd.root / "kaihen/system.json",
+        R"({"version":"20261128.1","components":[{"name":"libounce","version":"20261127-1","files":[{"path":"kaihen/lib/libounce.so.1","sha256":")" +
+            sha256_hex(libounce_bytes) + R"(","size":)" + std::to_string(libounce_bytes.size()) + "}]}]}");
     put(sd.root / "kaihen/plugins/ftpd.nso", "plugin");
-    put(sd.root / "hbmenu.nro", "official hbmenu");
+    put(sd.root / "hbmenu.nro", "menu-20261128.1");
 
     Http http;
     http.snapshot = snapshot;
@@ -493,12 +523,20 @@ void test_diagnostics_modal_uses_worker_sd_reports() {
     runtime.published_plugins = {"ftpd"};
     ui.controller.set_kaihen_runtime(runtime);
     ui.idle();
-    ui.menu("kaiHEN System Diagnostics (Read-Only)");
     const auto& view = ui.controller.view();
+    // Normal startup must NOT eagerly hash kaiHEN SD / shared libraries!
+    assert(!view.kaihen_diagnostics.sd.inspected);
+    assert(view.kaihen_diagnostics.sd.system_json_status == SystemJsonStatus::Unverified);
+
+    ui.menu("kaiHEN System Diagnostics (Read-Only)");
     assert(view.modal == ModalKind::Diagnostics);
-    assert(view.kaihen_diagnostics.sd.fingerprint_verdict == SdFingerprintVerdict::MatchedRelease);
-    for (const std::string_view expected : {"HEN PID 42", "protocol 13", "Active IPC plugins: ftpd", "20261128.1",
-             "sdcard_prefixed", "hbmenu.nro: official match", "system.json: valid", "libounce.so.1", "ftpd.nso",
+    ui.idle();
+    assert(view.kaihen_diagnostics.sd.inspected);
+    assert(view.kaihen_diagnostics.sd.fingerprint_verdict == SdFingerprintVerdict::Matched);
+    assert(view.kaihen_diagnostics.sd.system_json_status == SystemJsonStatus::Verified);
+    for (const std::string_view expected : {"HEN PID 42", "protocol 13", "Active IPC plugins: ftpd",
+             "matched (20261128.1)", "sdcard_prefixed", "hbmenu.nro: official match (hbmenu.nro, release 20261128.1)",
+             "system.json: verified (version 20261128.1)", "libounce 20261127-1", "libounce.so.1", "ftpd.nso",
              "Read-only diagnostic: KaiUpdater never modifies kaiHEN, hbmenu, plugins, or bootstrap.bin."}) {
         assert(view.modal_body.find(expected) != std::string::npos);
     }
@@ -506,14 +544,18 @@ void test_diagnostics_modal_uses_worker_sd_reports() {
     assert(view.notes_scroll == 1);
     ui.press({.b_held = true});
 
-    put(sd.root / "kaihen/bin/hen/main", "shared");
+    // Switch core to shared 20261127.1/20261127 AND set hbmenu to 20261127.1 only — core MUST stay Ambiguous!
+    put(sd.root / "kaihen/bin/game/main", "game-shared");
+    put(sd.root / "kaihen/bin/hen/main", "hen-shared");
+    put(sd.root / "kaihen/bin/ro/main", "ro-shared");
+    put(sd.root / "hbmenu.nro", "menu-20261127.1");
     assert(fs::remove(sd.root / "kaihen/lib/libounce.so.1"));
-    ui.press({.x_held = true});
-    ui.idle();
     ui.menu("kaiHEN System Diagnostics (Read-Only)");
-    assert(view.kaihen_diagnostics.sd.fingerprint_verdict == SdFingerprintVerdict::AmbiguousReleaseSet);
-    assert(view.modal_body.find("20261127.1 / 20261127") != std::string::npos);
-    assert(view.modal_body.find("system.json: missing libraries") != std::string::npos);
+    ui.idle();
+    assert(view.kaihen_diagnostics.sd.fingerprint_verdict == SdFingerprintVerdict::Ambiguous);
+    assert(view.modal_body.find("ambiguous (20261127.1 / 20261127)") != std::string::npos);
+    assert(view.modal_body.find("hbmenu.nro: official match (hbmenu.nro, release 20261127.1)") != std::string::npos);
+    assert(view.modal_body.find("system.json: checksum_mismatch") != std::string::npos);
 }
 
 void test_catalog_release_notes_revalidate_on_reopen() {
@@ -764,6 +806,125 @@ void test_keyboard_add_app() {
 
 } // namespace
 
+void test_competing_forks_identical_nacp_external_replacement() {
+    Scratch sd;
+    constexpr std::string_view target = "switch/mgba/mgba.nro";
+    // Both forks share identical NACP title ("Starship") and author ("Port Team") via catalog() helper.
+    const auto sideloaded_unverified = nro("0.9.0");
+    const auto fork_a_v1 = nro("1.0.0");
+    const auto fork_a_v2 = nro("2.0.0");
+    const auto fork_b_older_unverified = nro("1.5.0-forkb");
+    const auto fork_b_v2 = nro("2.5.0-forkb");
+
+    put(sd.root / target, sideloaded_unverified);
+    Package fork_a{"gba-kaihen", "jackspence7/GBA-kaiHEN", 101, sha256_hex(fork_a_v1), fork_a_v1.size(), "1.0.0"};
+    Package fork_b{"mgba-switch2", "wowilookgood/mgba", 102, sha256_hex(fork_b_v2), fork_b_v2.size(), "2.5.0-forkb"};
+
+    Http http;
+    http.snapshot = catalog({fork_a, fork_b});
+    http.download = fork_a_v1;
+
+    AsyncWorker worker(http, sd.root);
+    ControllerDriver ui(worker);
+    ui.idle();
+    ui.press({.x_held = true});
+    ui.idle();
+
+    const auto& view = ui.controller.view();
+    assert(view.rows.size() == 1);
+    assert(view.rows[0].catalog_status == Status::SourceConfirmationRequired);
+
+    // Confirm Fork A initially from heuristic match (default focus is Confirm when no conflict).
+    ui.press({.a_held = true});
+    assert(view.modal == ModalKind::ConfirmAction && view.modal_focus_confirm);
+    assert(view.modal_body.find("jackspence7/GBA-kaiHEN") != std::string::npos);
+    assert(view.modal_body.find("wowilookgood/mgba") != std::string::npos);
+    ui.press({.a_held = true});
+    ui.idle();
+    assert(view.rows[0].repo == fork_a.repo);
+    assert(view.rows[0].catalog_status == Status::UpdateAvailable);
+
+    // Externally replace the bound sideloaded binary with Fork B's unverified build (identical NACP title & author!).
+    const auto preserved_mtime = fs::last_write_time(sd.root / target);
+    put(sd.root / target, fork_b_older_unverified);
+    fs::last_write_time(sd.root / target, preserved_mtime);
+
+    // Explicit refresh (X) forces authoritative SHA-256 revalidation and triggers source reconfirmation.
+    ui.press({.x_held = true});
+    ui.idle();
+    assert(view.rows[0].catalog_status == Status::SourceConfirmationRequired);
+    assert(view.rows[0].local_version == "1.5.0-forkb");
+    assert(view.rows[0].repo == fork_a.repo);
+
+    SourceBindingStore persisted;
+    std::string error;
+    assert(persisted.load(sd.config("bindings.json"), error));
+    assert(persisted.entries.at(std::string(target)).package_id == fork_a.id);
+    assert(persisted.entries.at(std::string(target)).reconfirmation_required);
+
+    // Excluded from automatic batch updates.
+    ui.press({.y_held = true});
+    assert(view.modal_title == "No Eligible Batch Updates");
+    ui.press({.b_held = true});
+
+    // Putting back the unverified sideloaded binary must NOT auto-clear the conflict.
+    put(sd.root / target, sideloaded_unverified);
+    ui.press({.x_held = true});
+    ui.idle();
+    assert(view.rows[0].catalog_status == Status::SourceConfirmationRequired);
+
+    // Replacing with an exact verified artifact from the already bound Fork A MUST automatically clear the conflict.
+    put(sd.root / target, fork_a_v1);
+    ui.press({.x_held = true});
+    ui.idle();
+    assert(view.rows[0].catalog_status == Status::UpToDate);
+    assert(persisted.load(sd.config("bindings.json"), error));
+    assert(!persisted.entries.at(std::string(target)).reconfirmation_required);
+
+    // Publish Fork A v2.0.0 and externally replace local binary with Fork B older build again.
+    fork_a.digest = sha256_hex(fork_a_v2);
+    fork_a.size = fork_a_v2.size();
+    fork_a.version = "2.0.0";
+    http.snapshot = catalog({fork_a, fork_b});
+    put(sd.root / target, fork_b_older_unverified);
+    ui.press({.x_held = true});
+    ui.idle();
+    assert(view.rows[0].catalog_status == Status::SourceConfirmationRequired);
+
+    // Confirmation modal surfaces BOTH existing binding and competing Fork B, with Cancel focused by default.
+    ui.press({.a_held = true});
+    assert(view.modal == ModalKind::ConfirmAction && !view.modal_focus_confirm);
+    assert(view.modal_body.find("Current binding: jackspence7/GBA-kaiHEN") != std::string::npos);
+    assert(view.modal_body.find("jackspence7/GBA-kaiHEN (Stable, current binding)") != std::string::npos);
+    assert(view.modal_body.find("wowilookgood/mgba (Stable)") != std::string::npos);
+
+    // Select competing Fork B and confirm source (must NOT overwrite yet, and must stay excluded from batch).
+    ui.press({.down_held = true});
+    assert(view.modal_body.find("https://github.com/wowilookgood/mgba") != std::string::npos);
+    ui.press({.right_held = true});
+    ui.press({.a_held = true});
+    ui.idle();
+    assert(http.downloads.empty());
+    assert(parse_nro_file(sd.root / target).display_version == "1.5.0-forkb");
+    assert(view.rows[0].repo == fork_b.repo);
+
+    ui.press({.y_held = true});
+    assert(view.modal_title == "No Eligible Batch Updates");
+    ui.press({.b_held = true});
+
+    // Overwriting requires explicit user confirmation ("Replace App", Cancel focused by default).
+    http.download = fork_b_v2;
+    ui.press({.a_held = true});
+    assert(view.modal == ModalKind::ConfirmAction && !view.modal_focus_confirm);
+    assert(view.modal_confirm_label == "Replace App");
+    ui.press({.right_held = true});
+    ui.press({.a_held = true});
+    ui.idle();
+    assert(http.downloads.size() == 1);
+    assert(parse_nro_file(sd.root / target).display_version == "2.5.0-forkb");
+    assert(view.rows[0].catalog_status == Status::UpToDate);
+}
+
 int main() {
     test_discovery_and_hash_cache();
     test_legacy_migration();
@@ -774,4 +935,5 @@ int main() {
     test_diagnostics_modal_uses_worker_sd_reports();
     test_custom_source_management_with_local_hash_only();
     test_catalog_release_notes_revalidate_on_reopen();
+    test_competing_forks_identical_nacp_external_replacement();
 }

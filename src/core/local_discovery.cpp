@@ -205,6 +205,7 @@ bool SourceBindingStore::load(const std::filesystem::path& path, std::string& er
         entry.github_repo_id = yyjson_get_uint(yyjson_obj_get(row, "github_repo_id"));
         entry.original_github_repo_id = yyjson_get_uint(yyjson_obj_get(row, "original_github_repo_id"));
         entry.confirmed = yyjson_get_bool(yyjson_obj_get(row, "confirmed"));
+        entry.reconfirmation_required = yyjson_get_bool(yyjson_obj_get(row, "reconfirmation_required"));
         entry.source_switched_pending_install = yyjson_get_bool(yyjson_obj_get(row, "source_switched_pending_install"));
         loaded.entries.insert_or_assign(entry.canonical_target_rel, std::move(entry));
     }
@@ -239,6 +240,7 @@ bool SourceBindingStore::save(const std::filesystem::path& path, std::string& er
         yyjson_mut_obj_add_uint(doc.get(), row, "github_repo_id", entry.github_repo_id);
         yyjson_mut_obj_add_uint(doc.get(), row, "original_github_repo_id", entry.original_github_repo_id);
         yyjson_mut_obj_add_bool(doc.get(), row, "confirmed", entry.confirmed);
+        yyjson_mut_obj_add_bool(doc.get(), row, "reconfirmation_required", entry.reconfirmation_required);
         yyjson_mut_obj_add_bool(doc.get(), row, "source_switched_pending_install", entry.source_switched_pending_install);
     }
     if (!unbound_targets.empty()) {
@@ -292,7 +294,8 @@ bool CustomRepoStore::save(const std::filesystem::path& path, std::string& error
 std::vector<LocalInventoryItem> discover_local_inventory(
     const std::filesystem::path& root, const std::filesystem::path& hash_cache_path,
     const SourceBindingStore& bindings, const CustomRepoStore& custom_repos,
-    const InstallStateStore& state, std::string_view self_nro_rel_path) {
+    const InstallStateStore& state, std::string_view self_nro_rel_path,
+    bool force_rehash) {
     std::set<std::string> targets;
     const auto eligible = [&](const std::string& rel) {
         return is_authorized_v1_nro_target(rel, self_nro_rel_path) && is_eligible_component(rel);
@@ -335,7 +338,8 @@ std::vector<LocalInventoryItem> discover_local_inventory(
                 const auto ticks = static_cast<std::int64_t>(time.time_since_epoch().count());
                 if (!ec) {
                     const auto previous = cached.find(rel);
-                    if (previous != cached.end() && previous->second.size == size && previous->second.mtime == ticks) {
+                    if (!force_rehash && previous != cached.end() &&
+                        previous->second.size == size && previous->second.mtime == ticks) {
                         next.emplace(rel, previous->second);
                     } else {
                         HashEntry entry{size, ticks, {}, parse_nro_file(path)};
@@ -385,41 +389,88 @@ const char* catalog_channel_label(CatalogChannel channel) {
 }
 
 LocalIdentification identify_local_app(const LocalInventoryItem& local, const CatalogSnapshot* snapshot,
-                                       const SourceBinding* binding) {
+                                       const SourceBinding* binding,
+                                       std::string_view verified_custom_nro_sha256) {
     LocalIdentification result;
+    std::vector<CatalogCandidate> exact;
+    std::vector<CatalogCandidate> nacp;
+    std::vector<CatalogCandidate> filename;
+    if (snapshot && local.installed && local.nro.valid_nro) {
+        const auto stem = lower_stem(local.entry.canonical_target_rel);
+        for (const auto& pkg : snapshot->packages) {
+            if (!local.disk_sha256.empty() && local.disk_sha256 == catalog_nro_sha256(pkg)) {
+                exact.push_back(pkg);
+            }
+            if (matches_identity(local.nro, pkg)) {
+                nacp.push_back(pkg);
+            }
+            if (stem == lower_stem(pkg.asset.name) || stem == lower_stem(pkg.default_target_rel)) {
+                filename.push_back(pkg);
+            }
+        }
+        std::ranges::sort(exact, {}, &CatalogPackageRecord::package_id);
+        std::ranges::sort(nacp, {}, &CatalogPackageRecord::package_id);
+        std::ranges::sort(filename, {}, &CatalogPackageRecord::package_id);
+    }
+
     if (binding) {
         result.level = IdentificationLevel::PersistedBinding;
+        const bool externally_changed = local.installed &&
+            ((!binding->confirmed_local_sha256.empty() && local.disk_sha256 != binding->confirmed_local_sha256) ||
+             (binding->confirmed_local_sha256.empty() && local.state_invalidated_externally));
         if (binding->source_kind == SourceKind::CatalogPackage) {
             if (const auto* pkg = find_catalog_package(snapshot, binding->package_id)) {
                 result.candidates.push_back(*pkg);
-                const bool changed = local.installed && !binding->confirmed_local_sha256.empty() &&
-                                     local.disk_sha256 != binding->confirmed_local_sha256;
-                result.identity_conflict = (binding->github_repo_id != 0 && binding->github_repo_id != pkg->github_repo_id) ||
-                    (changed && local.nro.valid_nacp && !local.nro.normalized_title.empty() &&
-                     !matches_identity(local.nro, *pkg) && local.disk_sha256 != catalog_nro_sha256(*pkg));
+                const bool repo_id_mismatch = binding->github_repo_id != 0 && binding->github_repo_id != pkg->github_repo_id;
+                const bool verified_state_match = local.state_valid && local.record &&
+                    !local.record->package_id.empty() && local.record->package_id == pkg->package_id &&
+                    (local.record->github_repo_id == 0 || local.record->github_repo_id == pkg->github_repo_id);
+                const bool matches_verified_bound = !repo_id_mismatch && local.installed && !local.disk_sha256.empty() &&
+                    (local.disk_sha256 == catalog_nro_sha256(*pkg) || verified_state_match);
+                result.identity_conflict = repo_id_mismatch ||
+                    ((binding->reconfirmation_required || externally_changed) && !matches_verified_bound);
+            } else if (binding->reconfirmation_required || externally_changed) {
+                result.identity_conflict = true;
+            }
+        } else {
+            const bool matches_verified_bound = local.installed && !local.disk_sha256.empty() &&
+                !verified_custom_nro_sha256.empty() && local.disk_sha256 == verified_custom_nro_sha256;
+            result.identity_conflict = (binding->reconfirmation_required || externally_changed) && !matches_verified_bound;
+            if (result.identity_conflict || !binding->confirmed) {
+                CatalogCandidate existing_custom;
+                existing_custom.repo_slug = binding->repo_slug;
+                existing_custom.canonical_repo_url = "https://github.com/" + binding->repo_slug;
+                result.candidates.push_back(std::move(existing_custom));
+            }
+        }
+        if (result.identity_conflict || !binding->confirmed) {
+            const auto append_unique = [&](const std::vector<CatalogCandidate>& group) {
+                for (const auto& pkg : group) {
+                    if (std::ranges::find(result.candidates, pkg.package_id,
+                                          &CatalogPackageRecord::package_id) == result.candidates.end()) {
+                        result.candidates.push_back(pkg);
+                    }
+                }
+            };
+            append_unique(exact);
+            append_unique(nacp);
+            if (exact.empty() && nacp.empty()) {
+                append_unique(filename);
             }
         }
         return result;
     }
-    if (!snapshot || !local.installed || !local.nro.valid_nro) return result;
-    const auto matches = [&](const auto& predicate, IdentificationLevel level) {
-        for (const auto& pkg : snapshot->packages) {
-            if (predicate(pkg)) result.candidates.push_back(pkg);
-        }
-        if (result.candidates.empty()) return false;
-        std::ranges::sort(result.candidates, {}, &CatalogPackageRecord::package_id);
-        result.level = level;
-        return true;
-    };
-    if (matches([&](const auto& pkg) {
-            return !local.disk_sha256.empty() && local.disk_sha256 == catalog_nro_sha256(pkg);
-        }, IdentificationLevel::ExactSha256)) return result;
-    if (matches([&](const auto& pkg) { return matches_identity(local.nro, pkg); },
-                IdentificationLevel::NacpHeuristic)) return result;
-    const auto stem = lower_stem(local.entry.canonical_target_rel);
-    matches([&](const auto& pkg) {
-        return stem == lower_stem(pkg.asset.name) || stem == lower_stem(pkg.default_target_rel);
-    }, IdentificationLevel::FilenameSuggestion);
+
+    if (!exact.empty()) {
+        result.candidates = std::move(exact);
+        result.level = IdentificationLevel::ExactSha256;
+    } else if (!nacp.empty()) {
+        result.candidates = std::move(nacp);
+        result.level = IdentificationLevel::NacpHeuristic;
+    } else if (!filename.empty()) {
+        result.candidates = std::move(filename);
+        result.level = IdentificationLevel::FilenameSuggestion;
+    }
     return result;
 }
 

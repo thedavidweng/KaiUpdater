@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -83,8 +84,14 @@ using UniqueFile = std::unique_ptr<std::FILE, FileCloser>;
 bool seek_u64(std::FILE* fp, std::uint64_t offset) {
 #if defined(__SWITCH__) || defined(__SWITCH2__)
     static_assert(sizeof(long) >= 8, "Switch 2 newlib LP64 expected");
+    if (offset > static_cast<std::uint64_t>(std::numeric_limits<long>::max())) {
+        return false;
+    }
     return std::fseek(fp, static_cast<long>(offset), SEEK_SET) == 0;
 #else
+    if (offset > static_cast<std::uint64_t>(std::numeric_limits<off_t>::max())) {
+        return false;
+    }
     return ::fseeko(fp, static_cast<off_t>(offset), SEEK_SET) == 0;
 #endif
 }
@@ -109,24 +116,16 @@ std::string ascii_lower(std::string_view s) {
     return out;
 }
 
-bool starts_with_ci(std::string_view name, std::string_view prefix) {
-    if (name.size() < prefix.size()) {
-        return false;
-    }
-    for (std::size_t i = 0; i < prefix.size(); ++i) {
-        if (std::tolower(static_cast<unsigned char>(name[i])) !=
-            std::tolower(static_cast<unsigned char>(prefix[i]))) {
-            return false;
-        }
-    }
-    return true;
-}
-
 bool is_documentation_name(std::string_view base) {
-    return starts_with_ci(base, "readme") ||
-           starts_with_ci(base, "license") ||
-           starts_with_ci(base, "copying") ||
-           starts_with_ci(base, "changelog");
+    const std::string lower = ascii_lower(base);
+    std::string_view stem(lower);
+    if (stem.ends_with(".md")) {
+        stem.remove_suffix(3);
+    } else if (stem.ends_with(".txt")) {
+        stem.remove_suffix(4);
+    }
+    return stem == "readme" || stem == "license" || stem == "licence" ||
+           stem == "copying" || stem == "changelog" || stem == "notice";
 }
 
 bool path_is_safe(std::string_view name, std::string& err) {
@@ -358,12 +357,21 @@ bool extract_single_nro_from_zip(const std::filesystem::path& zip_path,
         if (!read_exact(in, eocd_off - 20, loc, sizeof(loc), out_error)) {
             return false;
         }
-        if (read_u32(loc) != kZip64LocatorSignature || read_u32(loc + 4) != 0) {
-            out_error = "Truncated or invalid ZIP64 end of central directory";
+        const std::uint32_t loc_total_disks = read_u32(loc + 16);
+        if (read_u32(loc) != kZip64LocatorSignature || read_u32(loc + 4) != 0 ||
+            loc_total_disks > 1) {
+            out_error = loc_total_disks > 1
+                ? "Multi-disk ZIP archives are not supported"
+                : "Truncated or invalid ZIP64 end of central directory";
             return false;
         }
         const std::uint64_t zip64_off = read_u64(loc + 8);
+        const std::uint64_t loc_off = eocd_off - 20;
         std::uint8_t z64hdr[56];
+        if (zip64_off > loc_off || loc_off - zip64_off < sizeof(z64hdr)) {
+            out_error = "Truncated or invalid ZIP64 end of central directory";
+            return false;
+        }
         if (!read_exact(in, zip64_off, z64hdr, sizeof(z64hdr), out_error)) {
             return false;
         }
@@ -462,6 +470,10 @@ bool extract_single_nro_from_zip(const std::filesystem::path& zip_path,
             out_error = "Unsupported ZIP compression method";
             return false;
         }
+        if (entry.method == 0 && entry.compressed_size != entry.uncompressed_size) {
+            out_error = "Stored ZIP entry compressed and uncompressed sizes differ";
+            return false;
+        }
         const auto slash = entry.name.rfind('/');
         const std::string_view base = slash == std::string::npos
             ? std::string_view(entry.name)
@@ -486,8 +498,9 @@ bool extract_single_nro_from_zip(const std::filesystem::path& zip_path,
                 return false;
             }
             if (entry.compressed_size > kRatioFloorCompressed &&
-                entry.uncompressed_size >
-                    entry.compressed_size * limits.max_expansion_ratio) {
+                (limits.max_expansion_ratio == 0 ||
+                 (entry.uncompressed_size > entry.compressed_size &&
+                  (entry.uncompressed_size - 1) / limits.max_expansion_ratio >= entry.compressed_size))) {
                 out_error = "ZIP expansion ratio exceeds the Contract 1 limit";
                 return false;
             }
@@ -548,6 +561,10 @@ bool extract_single_nro_from_zip(const std::filesystem::path& zip_path,
         }
     }
 
+    if (nro->local_offset > cd_offset || cd_offset - nro->local_offset < 30) {
+        out_error = "Truncated or corrupt ZIP local file header";
+        return false;
+    }
     std::uint8_t local[30];
     if (!read_exact(in, nro->local_offset, local, sizeof(local), out_error)) {
         return false;
@@ -558,6 +575,9 @@ bool extract_single_nro_from_zip(const std::filesystem::path& zip_path,
     }
     const std::uint16_t local_flags = read_u16(local + 6);
     const std::uint16_t local_method = read_u16(local + 8);
+    const std::uint32_t local_crc = read_u32(local + 14);
+    const std::uint32_t local_comp = read_u32(local + 18);
+    const std::uint32_t local_uncomp = read_u32(local + 22);
     const std::uint16_t local_name_len = read_u16(local + 26);
     const std::uint16_t local_extra_len = read_u16(local + 28);
     if (local_method != nro->method || (local_flags & 0x1u) != 0) {
@@ -566,6 +586,20 @@ bool extract_single_nro_from_zip(const std::filesystem::path& zip_path,
     }
     if ((local_flags & 0x08u) != (nro->flags & 0x08u)) {
         out_error = "ZIP local header does not match the central directory";
+        return false;
+    }
+    if ((local_flags & 0x08u) == 0) {
+        if (local_crc != nro->crc32 ||
+            (local_comp != kZip64Sentinel32 && local_comp != nro->compressed_size) ||
+            (local_uncomp != kZip64Sentinel32 && local_uncomp != nro->uncompressed_size)) {
+            out_error = "ZIP local header does not match the central directory";
+            return false;
+        }
+    }
+    const std::uint64_t header_span =
+        30ull + static_cast<std::uint64_t>(local_name_len) + static_cast<std::uint64_t>(local_extra_len);
+    if (header_span > cd_offset - nro->local_offset) {
+        out_error = "Truncated or corrupt ZIP archive";
         return false;
     }
     std::string local_name(local_name_len, '\0');
@@ -578,9 +612,8 @@ bool extract_single_nro_from_zip(const std::filesystem::path& zip_path,
         out_error = "ZIP local filename does not match the central directory";
         return false;
     }
-    const std::uint64_t data_off =
-        name_off + local_name_len + static_cast<std::uint64_t>(local_extra_len);
-    if (data_off > file_size || nro->compressed_size > file_size - data_off) {
+    const std::uint64_t data_off = nro->local_offset + header_span;
+    if (nro->compressed_size > cd_offset - data_off) {
         out_error = "Truncated or corrupt ZIP archive";
         return false;
     }

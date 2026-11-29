@@ -1202,11 +1202,270 @@ void test_single_nro_zip_contract() {
     std::filesystem::remove_all(tmp);
 }
 
+void append_u64_le(std::vector<std::uint8_t>& out, std::uint64_t v) {
+    for (int i = 0; i < 8; ++i) {
+        out.push_back(static_cast<std::uint8_t>((v >> (8 * i)) & 0xFFu));
+    }
+}
+
+void test_malformed_zip_corpus() {
+    const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "kaiupdater_test_zip_corpus";
+    std::filesystem::remove_all(tmp);
+    std::filesystem::create_directories(tmp);
+    const auto nro = make_nro_bytes("1.2.3");
+    const std::string nro_hash = kaiupdater::sha256_hex(nro);
+    const auto valid_store = build_zip({stored_member("switch/app.nro", nro)});
+    const auto valid_deflate = build_zip({
+        stored_member("LICENCE.txt", {'o', 'k'}),
+        stored_member("NOTICE.md", {'n', 'o', 't', 'e'}),
+        deflated_member("switch/app.nro", nro),
+    });
+
+    const auto expect_ok = [&](const std::vector<std::uint8_t>& archive) {
+        const auto zpath = tmp / "ok.zip";
+        const auto dest = tmp / "ok.nro";
+        write_bytes(zpath, archive);
+        std::string sha, err;
+        std::uint64_t sz = 0;
+        assert(kaiupdater::extract_single_nro_from_zip(
+            zpath, dest, "switch/app.nro", nro_hash, {}, sha, sz, err));
+        assert(sha == nro_hash && sz == nro.size() && disk_hash(dest) == nro_hash);
+        std::filesystem::remove(dest);
+    };
+    expect_ok(valid_store);
+    expect_ok(valid_deflate);
+
+    std::vector<std::vector<std::uint8_t>> malformed;
+    // 1. Empty and sub-EOCD truncated buffers
+    malformed.push_back({});
+    malformed.push_back({0x50, 0x4b, 0x05, 0x06});
+    malformed.emplace_back(21, 0);
+
+    // 2. Progressive prefix truncations across LFH, payload, CD, and EOCD
+    for (std::size_t cut : std::initializer_list<std::size_t>{
+             10, 29, 35, valid_deflate.size() / 2,
+             valid_deflate.size() - 23, valid_deflate.size() - 5,
+             valid_deflate.size() - 1}) {
+        if (cut < valid_deflate.size()) {
+            malformed.emplace_back(valid_deflate.begin(),
+                                   valid_deflate.begin() + static_cast<std::ptrdiff_t>(cut));
+        }
+    }
+
+    // 3. Trailing garbage after EOCD (invalidates EOCD comment length invariant)
+    {
+        auto z = valid_store;
+        z.push_back(0xAA);
+        z.push_back(0xBB);
+        malformed.push_back(std::move(z));
+    }
+
+    // 4. Multi-disk EOCD & mismatched entries_on_disk vs total_entries
+    {
+        auto z = valid_store;
+        z[z.size() - 22 + 4] = 1; // disk_num = 1
+        malformed.push_back(z);
+    }
+    {
+        auto z = valid_store;
+        z[z.size() - 22 + 8] = 0; // entries_on_disk = 0, total_entries = 1
+        malformed.push_back(z);
+    }
+
+    // 5. ZIP64 EOCD locator with out-of-range / negative-signed uint64 offset (UBSan check)
+    {
+        std::vector<std::uint8_t> z64;
+        // Fake 20-byte ZIP64 locator with offset 0xFFFFFFFFFFFFFFF0 followed by sentinel EOCD
+        append_u32(z64, 0x07064b50u);
+        append_u32(z64, 0);
+        append_u64_le(z64, 0xFFFFFFFFFFFFFFF0ull);
+        append_u32(z64, 1);
+        append_u32(z64, 0x06054b50u);
+        append_u16(z64, 0);
+        append_u16(z64, 0);
+        append_u16(z64, 0xFFFFu);
+        append_u16(z64, 0xFFFFu);
+        append_u32(z64, 0xFFFFFFFFu);
+        append_u32(z64, 0xFFFFFFFFu);
+        append_u16(z64, 0);
+        malformed.push_back(std::move(z64));
+    }
+
+    // 6. Truncated / malformed ZIP64 extra field in Central Directory
+    {
+        std::vector<std::uint8_t> z;
+        const std::string name = "switch/app.nro";
+        append_u32(z, 0x04034b50u);
+        append_u16(z, 45);
+        append_u16(z, 0);
+        append_u16(z, 0);
+        append_u16(z, 0);
+        append_u16(z, 0);
+        append_u32(z, 0);
+        append_u32(z, 0);
+        append_u32(z, 0);
+        append_u16(z, static_cast<std::uint16_t>(name.size()));
+        append_u16(z, 0);
+        z.insert(z.end(), name.begin(), name.end());
+        const auto cd_off = static_cast<std::uint32_t>(z.size());
+        append_u32(z, 0x02014b50u);
+        append_u16(z, 45);
+        append_u16(z, 45);
+        append_u16(z, 0);
+        append_u16(z, 0);
+        append_u16(z, 0);
+        append_u16(z, 0);
+        append_u32(z, 0);
+        append_u32(z, 0xFFFFFFFFu); // sentinel needs 8 bytes in ZIP64 extra
+        append_u32(z, 0);
+        append_u16(z, static_cast<std::uint16_t>(name.size()));
+        append_u16(z, 8); // extra_len = 8, but ZIP64 record claims size 16 -> out-of-bounds
+        append_u16(z, 0);
+        append_u16(z, 0);
+        append_u16(z, 0);
+        append_u32(z, 0);
+        append_u32(z, 0);
+        z.insert(z.end(), name.begin(), name.end());
+        append_u16(z, 0x0001u);
+        append_u16(z, 16);
+        append_u32(z, 0);
+        const auto cd_size = static_cast<std::uint32_t>(z.size()) - cd_off;
+        append_u32(z, 0x06054b50u);
+        append_u16(z, 0);
+        append_u16(z, 0);
+        append_u16(z, 1);
+        append_u16(z, 1);
+        append_u32(z, cd_size);
+        append_u32(z, cd_off);
+        append_u16(z, 0);
+        malformed.push_back(std::move(z));
+    }
+
+    // 7. LFH vs CD differentials: method mismatch, name mismatch, CRC mismatch, LFH offset inside CD
+    {
+        auto z = valid_store;
+        z[8] = 8; // LFH claims deflate while CD claims store
+        malformed.push_back(std::move(z));
+    }
+    {
+        auto z = valid_store;
+        z[30] = 'X'; // LFH filename differs from CD filename
+        malformed.push_back(std::move(z));
+    }
+    {
+        auto z = valid_store;
+        z[14] ^= 0xFFu; // LFH CRC differs from CD CRC while bit 3 is clear
+        malformed.push_back(std::move(z));
+    }
+    {
+        auto z = valid_store;
+        // Point CD local_offset into CD itself
+        const std::size_t cd_pos = z.size() - 22 - (46 + 14);
+        write_le32(z, cd_pos + 42, static_cast<std::uint32_t>(cd_pos));
+        malformed.push_back(std::move(z));
+    }
+
+    // 8. Stored entry where compressed_size != uncompressed_size
+    {
+        ZipMember bad_store = stored_member("switch/app.nro", nro);
+        bad_store.lie_size = true;
+        bad_store.lie_uncompressed = static_cast<std::uint32_t>(nro.size() + 1);
+        malformed.push_back(build_zip({bad_store}));
+    }
+
+    // 9. Corrupt deflate stream & trailing unconsumed bytes in deflate stream
+    {
+        auto z = valid_deflate;
+        const std::size_t payload_pos = 30 + 11 + 2 + 30 + 9 + 4 + 30 + 14;
+        z[payload_pos] = 0xFF;
+        z[payload_pos + 1] = 0xFF;
+        z[payload_pos + 2] = 0xFF;
+        malformed.push_back(std::move(z));
+    }
+
+    // 10. Disguised payload starting with doc prefix ("readme_payload.bin") and protected targets
+    malformed.push_back(build_zip({
+        stored_member("readme_payload.bin", {'x'}),
+        stored_member("switch/app.nro", nro),
+    }));
+    malformed.push_back(build_zip({stored_member("hbmenu.nro", nro)}));
+    malformed.push_back(build_zip({stored_member("switch/KaiUpdater.nro", nro)}));
+    malformed.push_back(build_zip({stored_member("kaihen/bin/hen/main.nro", nro)}));
+    malformed.push_back(build_zip({stored_member("switch/ evil\x7f.nro", nro)}));
+    malformed.push_back(build_zip({stored_member("C:switch/app.nro", nro)}));
+
+    // 11. Special Unix file types (FIFO, char device, socket)
+    for (std::uint32_t mode : {0010000u, 0020000u, 0060000u, 0140000u}) {
+        ZipMember special = stored_member("switch/app.nro", nro);
+        special.version_made_by = static_cast<std::uint16_t>(3u << 8);
+        special.external_attr = mode << 16;
+        malformed.push_back(build_zip({special}));
+    }
+
+    // 12. Overflow-safe ratio check with huge ZIP64 compressed_size * max_expansion_ratio
+    {
+        const auto zpath = tmp / "ratio.zip";
+        std::vector<std::uint8_t> big(8192, 0);
+        write_bytes(zpath, build_zip({deflated_member("switch/app.nro", big)}));
+        // Also test max_expansion_ratio = 0 boundary
+        kaiupdater::ZipExtractLimits zero_ratio;
+        zero_ratio.max_expansion_ratio = 0;
+        std::vector<std::uint8_t> incompressible(6000);
+        for (std::size_t i = 0; i < incompressible.size(); ++i) {
+            incompressible[i] = static_cast<std::uint8_t>((i * 131u + 17u) & 0xFFu);
+        }
+        write_bytes(zpath, build_zip({stored_member("switch/app.nro", incompressible)}));
+        std::string sha, err;
+        std::uint64_t sz = 0;
+        const auto dest = tmp / "out.nro";
+        assert(!kaiupdater::extract_single_nro_from_zip(
+            zpath, dest, "", "", zero_ratio, sha, sz, err));
+        assert(!std::filesystem::exists(dest));
+    }
+
+    for (std::size_t idx = 0; idx < malformed.size(); ++idx) {
+        const auto zpath = tmp / ("bad_" + std::to_string(idx) + ".zip");
+        const auto dest = tmp / ("bad_" + std::to_string(idx) + ".nro");
+        write_bytes(zpath, malformed[idx]);
+        std::string sha, err;
+        std::uint64_t sz = 0;
+        const bool ok = kaiupdater::extract_single_nro_from_zip(
+            zpath, dest, "", "", {}, sha, sz, err);
+        assert(!ok && !err.empty());
+        assert(!std::filesystem::exists(dest));
+    }
+
+    std::filesystem::remove_all(tmp);
+}
+
+int extract_zip_cli(int argc, char** argv) {
+    if (argc < 4 || argc > 6) {
+        return 2;
+    }
+    const std::filesystem::path zip_path(argv[2]);
+    const std::filesystem::path dest_path(argv[3]);
+    const std::string_view expected_member = argc >= 5 ? std::string_view(argv[4]) : std::string_view{};
+    const std::string_view expected_sha = argc >= 6 ? std::string_view(argv[5]) : std::string_view{};
+    std::string out_sha;
+    std::uint64_t out_size = 0;
+    std::string out_err;
+    if (!kaiupdater::extract_single_nro_from_zip(
+            zip_path, dest_path, expected_member, expected_sha, {}, out_sha, out_size, out_err)) {
+        std::fprintf(stderr, "%s\n", out_err.c_str());
+        return 1;
+    }
+    std::printf("%s %llu\n", out_sha.c_str(), static_cast<unsigned long long>(out_size));
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     if (argc == 4 && std::string(argv[1]) == "--crash-worker") {
         return crash_worker_entry(argv[2], argv[3]);
+    }
+    if (argc >= 2 && std::string(argv[1]) == "--extract-zip") {
+        return extract_zip_cli(argc, argv);
     }
     test_write_ahead_fault_boundaries_and_idempotent_recovery();
     test_fs_fault_hooks_and_corrupt_journal();
@@ -1216,5 +1475,6 @@ int main(int argc, char** argv) {
     test_subprocess_fat_crash_recovery(argv[0]);
     test_recovery_required_does_not_overwrite_state();
     test_single_nro_zip_contract();
+    test_malformed_zip_corpus();
     return 0;
 }

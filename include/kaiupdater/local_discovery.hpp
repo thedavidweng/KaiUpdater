@@ -18,6 +18,7 @@ struct SourceBinding {
     std::uint64_t github_repo_id = 0;
     std::string repo_slug;
     bool confirmed = false;
+    bool reconfirmation_required = false;
     std::string confirmed_local_sha256;
     bool source_switched_pending_install = false;
     std::string original_package_id;
@@ -54,13 +55,15 @@ struct LocalIdentification {
 std::vector<LocalInventoryItem> discover_local_inventory(
     const std::filesystem::path& root, const std::filesystem::path& hash_cache_path,
     const SourceBindingStore& bindings, const CustomRepoStore& custom_repos,
-    const InstallStateStore& state, std::string_view self_nro_rel_path);
+    const InstallStateStore& state, std::string_view self_nro_rel_path,
+    bool force_rehash = false);
 
 const CatalogPackageRecord* find_catalog_package(const CatalogSnapshot* snapshot, std::string_view package_id);
 std::string_view catalog_nro_sha256(const CatalogPackageRecord& pkg);
 const char* catalog_channel_label(CatalogChannel channel);
 LocalIdentification identify_local_app(const LocalInventoryItem& local, const CatalogSnapshot* snapshot,
-                                       const SourceBinding* binding);
+                                       const SourceBinding* binding,
+                                       std::string_view verified_custom_nro_sha256 = {});
 SourceBinding make_catalog_binding(const LocalInventoryItem& local, const CatalogPackageRecord& pkg);
 void set_catalog_source(SourceBinding& binding, const CatalogPackageRecord& pkg);
 

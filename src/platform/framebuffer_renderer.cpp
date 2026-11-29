@@ -984,8 +984,10 @@ void FramebufferRenderer::render_footer(const RenderSurface& s,
         hints = {{'A', "OK"}, {'B', "Cancel"}};
         break;
     case ModalKind::ReleaseNotes:
-    case ModalKind::Diagnostics:
         hints = {{'B', "Close"}};
+        break;
+    case ModalKind::Diagnostics:
+        hints = {{'X', "Verify"}, {'B', "Close"}};
         break;
     case ModalKind::Progress:
         hints = {{'B', "Cancel"}};

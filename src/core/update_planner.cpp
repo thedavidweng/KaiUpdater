@@ -190,8 +190,10 @@ std::vector<std::size_t> select_batch_update_indices(std::span<const ManagedAppS
         const bool fresh = app.freshness == ReleaseFreshness::Fresh ||
                            app.freshness == ReleaseFreshness::ValidatedNotModified;
         if (app.status == UpdateStatus::UpdateAvailable && app.auto_batch_eligible && fresh &&
+            !app.identity_conflict &&
             (!app.catalog_status || app.catalog_status == CatalogAppStatus::UpdateAvailable) &&
-            (!app.binding || (app.binding->confirmed && !app.binding->source_switched_pending_install)) &&
+            (!app.binding || (app.binding->confirmed && !app.binding->reconfirmation_required &&
+                              !app.binding->source_switched_pending_install)) &&
             !app.protected_target && !app.unauthorized_target && !app.configured_checksum_missing &&
             app.has_cryptographic_verification && app.selected_asset) {
             indices.push_back(i);

@@ -93,7 +93,7 @@ void UpdaterController::set_theme(bool dark) {
 
 void UpdaterController::set_kaihen_runtime(const KaihenRuntimeStatus& runtime) {
     view_.kaihen_diagnostics.runtime = runtime;
-    if (view_.modal == ModalKind::Diagnostics) open_diagnostics();
+    if (view_.modal == ModalKind::Diagnostics) render_diagnostics_modal();
 }
 
 const char* inventory_filter_label(InventoryFilter filter) {
@@ -158,7 +158,7 @@ bool UpdaterController::handle_worker_events() {
     for (const auto& ev : events) {
         if (ev.kaihen_sd) {
             view_.kaihen_diagnostics.sd = *ev.kaihen_sd;
-            if (view_.modal == ModalKind::Diagnostics) open_diagnostics();
+            if (view_.modal == ModalKind::Diagnostics) render_diagnostics_modal();
         }
         switch (ev.kind) {
         case WorkerEvent::Kind::InventoryLoaded:
@@ -281,6 +281,13 @@ bool UpdaterController::handle_worker_events() {
             }
             break;
 
+        case WorkerEvent::Kind::KaihenDiagnosticsLoaded:
+            view_.busy = false;
+            if (ev.recovery_required) {
+                view_.recovery_required = true;
+            }
+            break;
+
         case WorkerEvent::Kind::NetworkResetDone:
             if (ev.recovery_required) {
                 view_.recovery_required = true;
@@ -369,7 +376,7 @@ void UpdaterController::select_menu_item() {
     }
 }
 
-void UpdaterController::open_diagnostics() {
+void UpdaterController::render_diagnostics_modal() {
     const auto& report = view_.kaihen_diagnostics;
     view_.modal = ModalKind::Diagnostics;
     view_.modal_title = kDiagnosticsMenuItem;
@@ -377,6 +384,14 @@ void UpdaterController::open_diagnostics() {
         "\n\n# Installed SD kaiHEN Release\n" + report.format_matched_release_summary() +
         "\n\n# Shared Libraries\n" + report.format_system_json_summary() +
         "\n\nRead-only diagnostic: KaiUpdater never modifies kaiHEN, hbmenu, plugins, or bootstrap.bin.";
+}
+
+void UpdaterController::open_diagnostics() {
+    view_.notes_scroll = 0;
+    view_.kaihen_diagnostics.sd = KaihenSdDiagnostics{};
+    render_diagnostics_modal();
+    view_.busy = true;
+    worker_.start_kaihen_diagnostics();
 }
 
 void UpdaterController::open_asset_picker(std::size_t index) {
@@ -411,15 +426,33 @@ void UpdaterController::show_source_candidate() {
     const auto& app = raw_apps_[pending_indices_.front()];
     const auto& candidate = app.catalog_candidates[candidate_index_];
     const auto& row = view_.rows[view_.selected];
+    const auto matches_bound = [&](const CatalogCandidate& option) {
+        if (!app.binding || app.binding->repo_slug.empty()) return false;
+        if (option.package_id.empty()) {
+            return app.binding->source_kind == SourceKind::CustomRepo &&
+                   option.repo_slug == app.binding->repo_slug;
+        }
+        return app.binding->source_kind == SourceKind::CatalogPackage &&
+               option.package_id == app.binding->package_id;
+    };
     view_.modal_body = "Installed app: " + row.name + " (" +
-        (row.local_version.empty() ? "version unavailable" : row.local_version) + ")\n" +
-        candidate.canonical_repo_url + "\nChannel: " + catalog_channel_label(candidate.channel) +
+        (row.local_version.empty() ? "version unavailable" : row.local_version) + ")\n";
+    if (app.binding && !app.binding->repo_slug.empty()) {
+        view_.modal_body += "Current binding: " + app.binding->repo_slug +
+            (app.binding->source_kind == SourceKind::CustomRepo ? " (custom source)\n" : "\n");
+    }
+    view_.modal_body += candidate.canonical_repo_url + "\n" +
+        (candidate.package_id.empty() ? std::string("Source type: Custom repository")
+                                      : "Channel: " + std::string(catalog_channel_label(candidate.channel))) +
+        (matches_bound(candidate) ? " (current binding)" : "") +
         "\n" + app.status_detail;
     if (app.catalog_candidates.size() > 1) {
         view_.modal_body += "\nSource " + std::to_string(candidate_index_ + 1) + "/" +
             std::to_string(app.catalog_candidates.size()) + "   Up / Down to browse all sources";
         for (const auto& option : app.catalog_candidates) {
-            view_.modal_body += "\n" + option.repo_slug + " (" + catalog_channel_label(option.channel) + ")";
+            view_.modal_body += "\n" + option.repo_slug + " (" +
+                (option.package_id.empty() ? "Custom" : catalog_channel_label(option.channel)) +
+                (matches_bound(option) ? ", current binding)" : ")");
         }
     }
 }
@@ -437,7 +470,7 @@ void UpdaterController::open_primary_action() {
         view_.modal = ModalKind::ConfirmAction;
         view_.modal_title = "Confirm Source";
         view_.modal_confirm_label = "Confirm Source";
-        view_.modal_focus_confirm = true;
+        view_.modal_focus_confirm = !app.identity_conflict;
         show_source_candidate();
         return;
     }
@@ -697,6 +730,9 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
                 dirty = true;
             } else if (down_step) {
                 ++view_.notes_scroll;
+                dirty = true;
+            } else if (view_.modal == ModalKind::Diagnostics && x_down && !view_.busy) {
+                open_diagnostics();
                 dirty = true;
             }
             if (b_down || l_down || r_down ||

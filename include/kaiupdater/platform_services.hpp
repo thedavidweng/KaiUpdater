@@ -141,6 +141,7 @@ struct WorkerEvent {
         SourceChanged,
         ReleaseNotesLoaded,
         InventoryChanged,
+        KaihenDiagnosticsLoaded,
     };
     Kind kind = Kind::InventoryLoaded;
     std::size_t index = 0;
@@ -177,6 +178,7 @@ public:
     virtual void start_unbind_source(std::size_t) {}
     virtual void start_select_asset(std::size_t, std::string) {}
     virtual void start_release_notes(std::size_t) {}
+    virtual void start_kaihen_diagnostics() {}
     virtual void request_network_reset() = 0;
     virtual void request_cancel() = 0;
     virtual void shutdown() = 0;

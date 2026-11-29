@@ -356,7 +356,9 @@ class RefreshTests(unittest.TestCase):
 
     def test_kaihen_fingerprints_layouts_and_reuses_cache(self):
         prefixed = self.add_asset("kaiHEN-current.zip", zip_bytes([
-            ("wrapper/sdcard/kaihen/bin/ro/main", b"current"),
+            ("wrapper/sdcard/kaihen/bin/game/main", b"current-game"),
+            ("wrapper/sdcard/kaihen/bin/hen/main", b"current-hen"),
+            ("wrapper/sdcard/kaihen/bin/ro/main", b"current-ro"),
             ("wrapper/sdcard/kaihen/system.json", b"user-editable"),
             ("wrapper/sdcard/hbmenu.nro", b"menu"),
             ("wrapper/hbmenu.nro", b"wrong menu"),
@@ -364,24 +366,45 @@ class RefreshTests(unittest.TestCase):
             ("wrapper/bootstrap.bin", b"bootstrap"),
         ]), asset_id=42)
         flat = self.add_asset("kaiHEN-legacy.zip", zip_bytes([
-            ("hen/main", b"legacy"), ("hbmenu.nro", b"old menu"),
-            ("programs/ounceshell.nro", b"sample"), ("bootstrap.bin", b"bootstrap"),
+            ("game/main", b"legacy-game"),
+            ("hen/main", b"legacy-hen"),
+            ("ro/main", b"legacy-ro"),
+            ("hbmenu.nro", b"old menu"),
+            ("programs/ounceshell.nro", b"sample"),
+            ("bootstrap.bin", b"bootstrap"),
         ]), asset_id=43)
+        incomplete = self.add_asset("kaiHEN-incomplete.zip", zip_bytes([
+            ("wrapper/sdcard/kaihen/bin/ro/main", b"only-ro"),
+            ("wrapper/sdcard/kaihen/bin/hen/main", b"only-hen"),
+            ("wrapper/sdcard/hbmenu.nro", b"menu"),
+        ]), asset_id=44)
         self.client.repos[KAIHEN_SLUG] = replace(KAIHEN, releases=[
-            release(prefixed, release_id=2, tag="20261128.1"),
+            release(prefixed, release_id=3, tag="20261128.1"),
+            release(incomplete, release_id=2, tag="20261125-broken"),
             release(flat, release_id=1, tag="20261117.1"),
         ])
         first = self.run_refresh()["kaihen"]["releases"]
         expected = [
             {"tag": "20261128.1", "published_at": PUBLISHED, "layout": "sdcard_prefixed",
-             "required_files": {"kaihen/bin/ro/main": sha(b"current")}, "optional_files": {"hbmenu.nro": sha(b"menu")}},
+             "required_files": {
+                 "kaihen/bin/game/main": sha(b"current-game"),
+                 "kaihen/bin/hen/main": sha(b"current-hen"),
+                 "kaihen/bin/ro/main": sha(b"current-ro"),
+             },
+             "optional_files": {"hbmenu.nro": sha(b"menu")}},
             {"tag": "20261117.1", "published_at": PUBLISHED, "layout": "flat_legacy",
-             "required_files": {"hen/main": sha(b"legacy")}, "optional_files": {"hbmenu.nro": sha(b"old menu")}},
+             "required_files": {
+                 "game/main": sha(b"legacy-game"),
+                 "hen/main": sha(b"legacy-hen"),
+                 "ro/main": sha(b"legacy-ro"),
+             },
+             "optional_files": {"hbmenu.nro": sha(b"old menu")}},
         ]
         self.assertEqual(first, expected)
         self.client.downloads.clear()
         self.assertEqual(self.run_refresh()["kaihen"]["releases"], first)
-        self.assertEqual(self.client.downloads, [])
+        # Only the rejected incomplete archive is re-attempted (valid ones hit cache, never fabricated).
+        self.assertEqual(self.client.downloads, [(incomplete.download_url, False)])
 
         self.client.repos[KAIHEN_SLUG] = GitHubError("connection timed out", transient=True)
         previous = catalog_document(NOW, [], first)
