@@ -28,6 +28,10 @@
     "chocolate-doom-nx": {
       "default_target_rel": "switch/chocolate-doom-nx/doom.nro"
     },
+    "chromium-nx2": {
+      "asset_glob": "chromium-nx2.nro",
+      "default_target_rel": "switch/chromium-nx/chromium-nx2.nro"
+    },
     "dkc2-recomp": {
       "default_target_rel": "switch/DKC2Recomp-NX/dkc2-ounce.nro"
     },
@@ -68,6 +72,10 @@
     },
     "jksv-ns2": {
       "default_target_rel": "switch/JKSV-NS2/JKSV-NS2.nro"
+    },
+    "kaidump": {
+      "asset_glob": "KaiDump.nro",
+      "default_target_rel": "switch/KaiDump/KaiDump.nro"
     },
     "kaikart": {
       "asset_glob": "KaiKart-*.nro",
@@ -127,6 +135,10 @@
     },
     "nhse": {
       "default_target_rel": "switch/nhse/nhse.nro"
+    },
+    "nx2-brerun": {
+      "asset_glob": "nx2-brerun-v*.nro",
+      "default_target_rel": "switch/nx2-brerun/nx2-brerun.nro"
     },
     "nxengine-evo": {
       "default_target_rel": "switch/Ounce-NXEngine-Evo/Ounce-NXEngine-Evo.nro"
@@ -214,6 +226,10 @@
     },
     "vita3k-nx2-kalil": {
       "default_target_rel": "switch/Vita3K-nx2/Vita3K-switch2.nro"
+    },
+    "wiliwili-plus": {
+      "asset_glob": "wiliwili-plus.nro",
+      "default_target_rel": "switch/wiliwili-plus/wiliwili-plus.nro"
     }
   },
   "excluded_repos": {

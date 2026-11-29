@@ -21,7 +21,7 @@ from GPL-licensed repositories:
   - Role: Engineering baseline for `Dockerfile`, `Makefile`, artifact auditing,
     release packaging, ADRs, physical-device acceptance gates, and the
     Horizon-styled Framebuffer UI (palette, layout, and drawing primitives).
-- **`thedavidweng/wiliwili-ns2`** (`0a3b1299c9a8c6abd227d17c031c542bf2a79a0d`, GPL-3.0)
+- **`thedavidweng/wiliwili-plus`** (`0a3b1299c9a8c6abd227d17c031c542bf2a79a0d`, GPL-3.0)
   - Role: Reference for Switch 2 `socket`/`nifm` sleep-wake handling and DNS cache reset.
 - **`NaGaa95/sphaira`** (`85249671daea22b01a769efaae88c10decd023b3`, GPL-3.0)
   - Role: Reference for Switch 2 `MOD0`/`OUN0` inspection and conditional ETag caching patterns.

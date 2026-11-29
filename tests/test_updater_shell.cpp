@@ -297,6 +297,7 @@ void test_async_worker_end_to_end() {
     assert(!ctrl.view().busy);
     assert(ctrl.view().rows.size() == 1);
     assert(ctrl.view().rows[0].local_version == "0.1.0");
+    assert(!ctrl.view().rows[0].show_target_in_list);
 
     // Check releases via X
     kaiupdater::InputSnapshot px;
@@ -326,6 +327,40 @@ void test_async_worker_end_to_end() {
     assert(ctrl.view().rows[0].local_version == "0.2.0");
 
     std::filesystem::remove_all(tmp);
+}
+
+void test_unidentified_copies_in_inventory() {
+    using namespace kaiupdater;
+    const auto sdmc = std::filesystem::temp_directory_path() / "kaiupdater_test_unidentified";
+    std::filesystem::remove_all(sdmc);
+    std::filesystem::create_directories(sdmc / "switch");
+    const auto nro = build_nro("0.1.0");
+    for (const char* name : {"worker-main.nro", "worker-test.nro"}) {
+        std::ofstream file(sdmc / "switch" / name, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(nro.data()), static_cast<std::streamsize>(nro.size()));
+    }
+
+    AsyncMockHttp http;
+    AsyncWorker worker(http, sdmc);
+    UpdaterController controller(worker);
+    bool exit_requested = false;
+    for (int attempt = 0; attempt < 100 && controller.view().busy; ++attempt) {
+        controller.step({}, exit_requested);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const auto& rows = controller.view().rows;
+    assert(rows.size() == 2);
+    assert(rows[0].target_rel != rows[1].target_rel);
+    for (const auto& row : rows) {
+        assert(row.local_version == "0.1.0");
+        assert(row.show_target_in_list);
+        assert(row.catalog_status);
+        assert(std::string_view(catalog_app_status_label(*row.catalog_status)) == "Unidentified");
+    }
+    controller.step({.a_held = true}, exit_requested);
+    const auto keyboard = controller.take_keyboard_request();
+    assert(keyboard && keyboard->header_text == "Bind / Switch Source");
+    std::filesystem::remove_all(sdmc);
 }
 
 void test_ui_layout_geometry() {
@@ -498,6 +533,7 @@ int main() {
     test_controller_flow();
     test_recovery_block_and_unverified_disclosure();
     test_async_worker_end_to_end();
+    test_unidentified_copies_in_inventory();
     test_ui_layout_geometry();
     test_release_notes_touch_close();
     test_release_notes_loading_and_failure();

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <unordered_set>
 #include <utility>
 
 #include "kaiupdater/ui_layout.hpp"
@@ -113,6 +114,12 @@ void UpdaterController::refresh_rows() {
     view_.update_count = 0;
     view_.rows.clear();
     row_indices_.clear();
+    std::unordered_set<std::string_view> seen_names;
+    std::unordered_set<std::string_view> repeated_names;
+    for (const auto& app : raw_apps_) {
+        const auto& name = app.local.entry.name;
+        if (!seen_names.insert(name).second) repeated_names.insert(name);
+    }
     for (std::size_t i = 0; i < raw_apps_.size(); ++i) {
         const auto& app = raw_apps_[i];
         const bool update = app.status == UpdateStatus::UpdateAvailable;
@@ -128,6 +135,7 @@ void UpdaterController::refresh_rows() {
         if (visible) {
             if (app.local.entry.id == selected_id) view_.selected = view_.rows.size();
             view_.rows.push_back(to_ui_row(app, i < icons_.size() ? icons_[i] : nullptr));
+            view_.rows.back().show_target_in_list = repeated_names.contains(app.local.entry.name);
             row_indices_.push_back(i);
         }
     }
@@ -368,12 +376,15 @@ void UpdaterController::select_menu_item() {
         else if (item.starts_with(kChannelMenuPrefix)) worker_.start_toggle_custom_channel(index);
         else worker_.start_restore_upstream(index);
     } else {
-        const bool bind = item == "Bind / Switch Source for Selected App";
-        keyboard_bind_index_ = bind ? std::optional(row_indices_[view_.selected]) : std::nullopt;
-        keyboard_request_ = SwkbdRequest{bind ? "Bind / Switch Source" : "Add App from GitHub URL",
-                                        "Enter owner/repo or a GitHub release URL",
-                                        bind ? view_.rows[view_.selected].repo : ""};
+        request_source_keyboard(item == "Bind / Switch Source for Selected App");
     }
+}
+
+void UpdaterController::request_source_keyboard(bool bind) {
+    keyboard_bind_index_ = bind ? std::optional(row_indices_[view_.selected]) : std::nullopt;
+    keyboard_request_ = SwkbdRequest{bind ? "Bind / Switch Source" : "Add App from GitHub URL",
+                                     "Enter owner/repo or a GitHub release URL",
+                                     bind ? view_.rows[view_.selected].repo : ""};
 }
 
 void UpdaterController::render_diagnostics_modal() {
@@ -462,6 +473,10 @@ void UpdaterController::open_primary_action() {
     const auto index = row_indices_[view_.selected];
     const auto& app = raw_apps_[index];
     const auto& row = view_.rows[view_.selected];
+    if (app.catalog_status == CatalogAppStatus::Unidentified) {
+        request_source_keyboard(true);
+        return;
+    }
     if (app.catalog_status == CatalogAppStatus::SourceConfirmationRequired && !app.catalog_candidates.empty()) {
         pending_action_ = PendingAction::ConfirmSource;
         pending_indices_ = {index};

@@ -58,6 +58,7 @@ enum class CatalogAppStatus {
     InstalledNewer,              // "Installed newer"
     DifferentBuildReplacedAsset, // "Different build / replaced asset"
     VersionOrderUnknown,         // "Version order unknown"
+    Unidentified,                // "Unidentified"
     SourceConfirmationRequired,  // "Source confirmation required"
     UnsupportedPackageOrAsset,   // "Unsupported package/asset"
     StaleMetadata,               // "Stale metadata"

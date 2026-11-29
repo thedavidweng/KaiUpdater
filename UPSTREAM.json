@@ -248,8 +248,8 @@
       "role": "Engineering baseline for Docker, Makefile, artifact audit, release packaging, ADRs, and device gates"
     },
     {
-      "name": "thedavidweng/wiliwili-ns2",
-      "url": "https://github.com/thedavidweng/wiliwili-ns2",
+      "name": "thedavidweng/wiliwili-plus",
+      "url": "https://github.com/thedavidweng/wiliwili-plus",
       "branch": "main",
       "commit": "0a3b1299c9a8c6abd227d17c031c542bf2a79a0d",
       "commit_date": "2026-11-27T01:25:12Z",

@@ -73,6 +73,7 @@ struct UiAppRow {
     bool from_cache = false;
     bool installed = false;
     bool local_hash_only = false;
+    bool show_target_in_list = false;
     bool can_select_asset = false;
     std::shared_ptr<const DecodedIcon> icon;
 };

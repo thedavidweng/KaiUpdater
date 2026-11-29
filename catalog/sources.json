@@ -58,6 +58,13 @@
       "added_at": "2026-11-29T03:08:44Z"
     },
     {
+      "package_id": "chromium-nx2",
+      "repo_slug": "shodowlo/chromium-nx",
+      "github_repo_id": 1413082289,
+      "canonical_repo_url": "https://github.com/shodowlo/chromium-nx",
+      "added_at": "2026-11-29T05:49:34Z"
+    },
+    {
       "package_id": "dkc2-recomp",
       "repo_slug": "souldbminerr/DKC2Recomp-NX",
       "github_repo_id": 1362010923,
@@ -140,6 +147,13 @@
       "github_repo_id": 1457443899,
       "canonical_repo_url": "https://github.com/Aster145/JKSV-NS2",
       "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "kaidump",
+      "repo_slug": "BlafKing/KaiDump",
+      "github_repo_id": 1463288260,
+      "canonical_repo_url": "https://github.com/BlafKing/KaiDump",
+      "added_at": "2026-11-29T05:49:34Z"
     },
     {
       "package_id": "kaikart",
@@ -259,6 +273,13 @@
       "github_repo_id": 1434024535,
       "canonical_repo_url": "https://github.com/sh00kapic/nhse",
       "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "nx2-brerun",
+      "repo_slug": "byizmysh/nx2-brerun",
+      "github_repo_id": 1473471962,
+      "canonical_repo_url": "https://github.com/byizmysh/nx2-brerun",
+      "added_at": "2026-11-29T05:49:34Z"
     },
     {
       "package_id": "nxengine-evo",
@@ -434,6 +455,13 @@
       "github_repo_id": 1463566509,
       "canonical_repo_url": "https://github.com/davidkalil10/Vita3K-nx2",
       "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "wiliwili-plus",
+      "repo_slug": "thedavidweng/wiliwili-plus",
+      "github_repo_id": 1469714884,
+      "canonical_repo_url": "https://github.com/thedavidweng/wiliwili-plus",
+      "added_at": "2026-11-29T05:49:34Z"
     }
   ]
 }

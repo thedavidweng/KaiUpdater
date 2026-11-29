@@ -6,9 +6,14 @@ Issue #12 (C12, consolidating #7) tracks these gates. C1-C10 and the C12 client 
 
 ## Execution Rules
 
-1. **Read-only first (Gate G1):** Verify UI, local discovery, the embedded catalog, `nifm`/DNS/HTTPS TLS verification against the catalog origin and `api.github.com`, ETag caching, read-only kaiHEN inspection, and `hbmenu` exit **before** authorizing any SD writes.
-2. **Tester-approved writes (Gate G2):** Verify single-NRO update, Contract 1 Single-NRO ZIP, Add App, checksum validation, batch update, cancel/rollback, external modification invalidation, source confirmation, and `Protected Path` safety on non-critical test `.nro` targets.
+1. **Read-only coverage (G1):** Verify UI, local discovery, the embedded catalog, `nifm`/DNS/HTTPS TLS verification against the catalog origin and `api.github.com`, ETag caching, read-only kaiHEN inspection, and `hbmenu` exit when the console setup permits. Record any outstanding checks. G1 completion is optional for the v1.0.0 release and for starting G2.
+2. **Tester-approved writes (G2, required for v1.0.0):** Verify single-NRO update, Contract 1 Single-NRO ZIP, Add App, checksum validation, batch update, cancel/rollback, external modification invalidation, source confirmation, and `Protected Path` safety on non-critical test `.nro` targets.
 3. **Allowed status values:** `pass`, `fail`, `blocked`, `not tested`. Do not mark a row `pass` from host or container evidence.
+
+Before G2, make an off-card backup of the disposable test NROs and KaiUpdater's
+configuration and state. Record baseline hashes for the test targets and
+protected files checked. Use the disposable targets for interruption and
+recovery checks, and keep the backups until recovery and persistence are verified.
 
 ---
 
@@ -16,10 +21,19 @@ Issue #12 (C12, consolidating #7) tracks these gates. C1-C10 and the C12 client 
 
 | Field | Value |
 |---|---|
-| **Hardware-tested commit** | `not tested` |
-| **Hardware-tested `KaiUpdater.nro` SHA-256** | `not tested` |
+| **Hardware-tested commit** | `bc043904ffba54ad800217d5424c19ab38af0aa5` (partial G1) |
+| **Hardware-tested `KaiUpdater.nro` SHA-256** | `b8620216181a28423c9cd0efd09839620fca0cf4859dd0c352a116d2526f331e` |
 | **Firmware / `kaiHEN` version** | `not tested` |
 | **`[ounce]` SDK pins** | `libounce 20261127-1`, `libkaihen 20261127.1-1` |
+
+### CI candidate and SD preflight
+
+- [CI run 46225704524](https://github.com/thedavidweng/KaiUpdater/actions/runs/46225704524) built merge commit `bc043904ffba54ad800217d5424c19ab38af0aa5` for PR #22 at head `63695d4bc00ab9104357b9e1cf62521e512e7917`. The `0.1.0` NRO is 4,518,703 bytes. Its SHA-256 is `b8620216181a28423c9cd0efd09839620fca0cf4859dd0c352a116d2526f331e`. The SHA-256 matches `BUILDINFO.json`, `SHA256SUMS`, and the NRO inside the CI SD archive.
+- The initial read-only FTP inspection found no `switch/KaiUpdater` directory. The existing `kaihen/nro-cleanup.txt` reported a clean exit for `sdmc:/hbmenu.nro`.
+- The tester authorized the initial copy for G1. The CI NRO was placed at `sdmc:/switch/KaiUpdater/KaiUpdater.nro` and read back over FTP with a matching SHA-256. The tester's console screenshots show KaiUpdater v0.1.0 launched and browsing its inventory. The NRO hash still matched on readback after the screenshots.
+- All three core SD hashes match both catalog tags `20261127` and `20261127.1`. This is an ambiguous SD fingerprint. The running kaiHEN version and system firmware still need on-console evidence. The inspected SD card has no `kaihen/system.json`, so G1.13 needs a console setup with an official `20261128.1+` manifest to exercise the verification path.
+- After manual FTP maintenance, the SD held 16 eligible NROs. All have readable NACP. Four have persisted catalog bindings, one has an unconfirmed catalog candidate, and 11 have no source match in either the embedded or published snapshot. The temporary archives and the removed copy's stale binding were cleaned up. G2 still requires the updater's own installer on console.
+- The follow-up catalog adds verified stable, standalone Switch 2 NROs for KaiDump, Chromium NX, and NX2 BreRun. All three match the observed SD hashes. The registered wiliwili-plus source awaits a stable release with `wiliwili-plus.nro`.
 
 ---
 
@@ -28,8 +42,8 @@ Issue #12 (C12, consolidating #7) tracks these gates. C1-C10 and the C12 client 
 | # | Acceptance Criterion | Status | Notes |
 |---:|---|---|---|
 | 1 | `KaiUpdater` appears once in `hbmenu` (`sdmc:/switch/KaiUpdater/KaiUpdater.nro`) with icon, author, and version. | `not tested` | |
-| 2 | Launches cleanly under `ounce-hbloader` with zero `nro-cleanup.txt` errors. | `not tested` | |
-| 3 | Discovers `sdmc:/switch/` NROs without a hand-written `repos.json`, shows NACP versions, and migrates a legacy `repos.json` losslessly when one is present. | `not tested` | |
+| 2 | Launches cleanly under `ounce-hbloader` with zero `nro-cleanup.txt` errors. | `not tested` | The app launched on console. The available cleanup report names `hbmenu.nro`. A KaiUpdater cleanup result is pending. |
+| 3 | Discovers `sdmc:/switch/` NROs without a hand-written `repos.json`, shows NACP versions, and migrates a legacy `repos.json` losslessly when one is present. | `not tested` | Clean-config discovery showed 19 entries with valid NACP, matching the 20 on-card NROs minus KaiUpdater. The initial candidate mislabeled 13 entries with no source as `Version order unknown` and made distinct paths with the same app name hard to tell apart. The fixes and legacy migration need a console retest under #12. |
 | 4 | HTTPS requests to the catalog origin and `api.github.com` succeed with `CURLOPT_SSL_VERIFYPEER=1` and `CURLOPT_SSL_VERIFYHOST=2`. | `not tested` | Critical TLS assumption check |
 | 5 | Catalog and GitHub `ETag` / `If-None-Match` re-checks return 304, keep the cached document, and honor primary/secondary rate limits and `Retry-After` cooldowns. Final-response `Date` drives the 72-hour freshness window. | `not tested` | Do not assume 304 requests are exempt under all GitHub anonymous or secondary limits |
 | 6 | UI remains responsive (non-blocking) during network checks. D-Pad, Stick, Touch, A/B/X/Y/L/R/Minus/+ work, including filter tabs All / Updates / Up to date / Unidentified. | `not tested` | |

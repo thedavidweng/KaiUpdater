@@ -357,8 +357,9 @@ ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool che
         app.status_detail = local.disk_sha256.empty() ? "Unable to hash local NRO" :
             !local.nro.valid_nro ? local.nro.error : "Local NRO does not target Switch 2";
     } else if (local.installed && !local.nro.valid_nacp) {
-        app.catalog_status = binding ? CatalogAppStatus::UnsupportedPackageOrAsset : CatalogAppStatus::VersionOrderUnknown;
-        app.status_detail = "No readable NACP identity.";
+        app.catalog_status = binding ? CatalogAppStatus::UnsupportedPackageOrAsset : CatalogAppStatus::Unidentified;
+        app.status_detail = binding ? "No readable NACP identity." :
+            "No readable NACP identity. Press A to bind a source.";
     } else if (identified.identity_conflict || (!binding && !identified.candidates.empty()) ||
                (binding && !binding->confirmed)) {
         app.catalog_status = CatalogAppStatus::SourceConfirmationRequired;
@@ -377,9 +378,8 @@ ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool che
         }
         if (!binding_error.empty()) app.status_detail += " " + binding_error;
     } else if (!binding) {
-        app.catalog_status = CatalogAppStatus::VersionOrderUnknown;
-        app.status_detail = local.nro.valid_nacp ? "Unidentified. Use Minus to bind a source." :
-            "Unidentified. No readable NACP identity. Use Minus to bind a source.";
+        app.catalog_status = CatalogAppStatus::Unidentified;
+        app.status_detail = "No matching source. Press A to bind a source.";
     } else if (binding->source_kind == SourceKind::CatalogPackage) {
         if (identified.candidates.empty()) {
             app.catalog_status = CatalogAppStatus::UpdateCheckFailed;

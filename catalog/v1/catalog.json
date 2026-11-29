@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-29T03:33:49Z",
+  "generated_at": "2026-11-29T05:49:34Z",
   "kaihen": {
     "canonical_repo_url": "https://github.com/ouncebrew/kaihen",
     "github_repo_id": 1456836355,
@@ -346,6 +346,38 @@
       "release_title": "Chocolate Doom for Switch 2 (20261114)",
       "repo_slug": "kurumuz/chocolate-doom-nx",
       "title": "Chocolate-Doom"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/shodowlo/chromium-nx/releases/download/v0.2.0/chromium-nx2.nro",
+        "id": 769175992,
+        "name": "chromium-nx2.nro",
+        "sha256": "68652106987d72abd3423b43fff5e4d5f1499ff167e8197c178559e49f0aeab2",
+        "size": 39704030,
+        "updated_at": "2026-11-19T20:35:35Z",
+        "upstream_digest_verified": true
+      },
+      "author": "shodowlo",
+      "canonical_repo_url": "https://github.com/shodowlo/chromium-nx",
+      "channel": "stable",
+      "default_target_rel": "switch/chromium-nx/chromium-nx2.nro",
+      "github_repo_id": 1413082289,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T05:49:34Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "0.2.0",
+      "normalized_author": "shodowlo",
+      "normalized_title": "chromium nx",
+      "oun0_version": 1,
+      "package_id": "chromium-nx2",
+      "platform": "switch2",
+      "published_at": "2026-11-19T20:38:40Z",
+      "release_id": 451898941,
+      "release_tag": "v0.2.0",
+      "release_title": "Chromium NX 0.2.0 - Switch 2 support",
+      "repo_slug": "shodowlo/chromium-nx",
+      "title": "Chromium NX"
     },
     {
       "abi_revision": 1,
@@ -735,6 +767,38 @@
       "release_title": "JKSV-NS2 1.0.1",
       "repo_slug": "Aster145/JKSV-NS2",
       "title": "JKSV-NS2"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/BlafKing/KaiDump/releases/download/1.1.1/KaiDump.nro",
+        "id": 806401403,
+        "name": "KaiDump.nro",
+        "sha256": "262a9d38cf2ac8ffc7e4ac79058685c9875fc46223d3a87e31ca4fba832036b0",
+        "size": 19840553,
+        "updated_at": "2026-11-28T23:42:05Z",
+        "upstream_digest_verified": true
+      },
+      "author": "TomDom",
+      "canonical_repo_url": "https://github.com/BlafKing/KaiDump",
+      "channel": "stable",
+      "default_target_rel": "switch/KaiDump/KaiDump.nro",
+      "github_repo_id": 1463288260,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T05:49:34Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "1.1.1",
+      "normalized_author": "tomdom",
+      "normalized_title": "kaidump",
+      "oun0_version": 1,
+      "package_id": "kaidump",
+      "platform": "switch2",
+      "published_at": "2026-11-28T23:42:12Z",
+      "release_id": 461941229,
+      "release_tag": "1.1.1",
+      "release_title": "KaiDump 1.1.1",
+      "repo_slug": "BlafKing/KaiDump",
+      "title": "KaiDump"
     },
     {
       "abi_revision": 1,
@@ -1279,6 +1343,38 @@
       "release_title": "NHSE 4.2.0",
       "repo_slug": "sh00kapic/nhse",
       "title": "NHSE"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/byizmysh/nx2-brerun/releases/download/v0.7.0/nx2-brerun-v0.7.0.nro",
+        "id": 799634688,
+        "name": "nx2-brerun-v0.7.0.nro",
+        "sha256": "e5321a71532e705bcb8aab2da8792a8bca625335ba320fea90e5a2ddbea67f58",
+        "size": 31969196,
+        "updated_at": "2026-11-27T08:29:42Z",
+        "upstream_digest_verified": true
+      },
+      "author": "IZ2S",
+      "canonical_repo_url": "https://github.com/byizmysh/nx2-brerun",
+      "channel": "stable",
+      "default_target_rel": "switch/nx2-brerun/nx2-brerun.nro",
+      "github_repo_id": 1473471962,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T05:49:34Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "0.7.0",
+      "normalized_author": "iz2s",
+      "normalized_title": "nx2 brerun",
+      "oun0_version": 1,
+      "package_id": "nx2-brerun",
+      "platform": "switch2",
+      "published_at": "2026-11-27T07:51:01Z",
+      "release_id": 460298507,
+      "release_tag": "v0.7.0",
+      "release_title": "NX2 BreRun 0.7.0",
+      "repo_slug": "byizmysh/nx2-brerun",
+      "title": "NX2 BreRun"
     },
     {
       "abi_revision": 1,
