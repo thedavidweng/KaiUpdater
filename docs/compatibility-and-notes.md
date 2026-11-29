@@ -109,7 +109,7 @@ Contract 1 now uses libzip for ZIP and ZIP64 validation and streams Store and De
 - **C1 (#13) through C10 (#20), plus C12 client work (#12, consolidating #7):** Catalog schema and registry, shared `nro-inspect`, reviewed publication tooling, embedded snapshot and freshness, five-level discovery, bindings, Add App, NACP ordering, Contract 1 ZIP, read-only kaiHEN diagnostics, and the controller surface (filters, source menu, Release Notes). Host and container evidence only.
 - **C11 (#9):** Managed-Resource ZIP, deferred Post-v1. Not in this binary.
 - **Self-update (#11):** Deferred Post-v1 pending physical hardware verification.
-- **Console acceptance (#12):** Initial G1 launch and inventory evidence and the G2 attempts are recorded in [`docs/device-acceptance.md`](device-acceptance.md). Both G2 downloads failed TLS certificate verification and their installed fixture hashes were preserved. G1 tracks optional coverage. The v1.0.0 release requires tester-approved G2 transaction evidence.
+- **Console acceptance (#12):** Initial G1 launch and inventory evidence and the G2 attempts are recorded in [`docs/device-acceptance.md`](device-acceptance.md). The direct NRO update passed after clock correction. The Single-NRO ZIP still failed at archive open and preserved the original NRO. G1 tracks optional coverage. The v1.0.0 release requires tester-approved G2 transaction evidence.
 
 ## Release Artifacts
 

@@ -148,16 +148,26 @@ bool extract_single_nro_from_zip(const std::filesystem::path& zip_path,
         return reject("expected_extracted_nro_sha256 is not valid SHA-256");
     }
 
-    int zip_error = 0;
-    std::unique_ptr<zip_t, decltype(&zip_discard)> archive(
-        zip_open(zip_path.c_str(), ZIP_RDONLY | ZIP_CHECKCONS, &zip_error), zip_discard);
-    if (!archive) {
-        zip_error_t error;
-        zip_error_init_with_code(&error, zip_error);
-        out_error = std::string("Invalid ZIP archive: ") + zip_error_strerror(&error);
+    // Open through the same stdio path used to stage and hash the SD file.
+    std::unique_ptr<std::FILE, FileCloser> file(std::fopen(zip_path.c_str(), "rb"));
+    if (!file) return reject("Could not open the staged ZIP file");
+
+    zip_error_t error;
+    zip_error_init(&error);
+    std::unique_ptr<zip_source_t, decltype(&zip_source_free)> source(
+        zip_source_filep_create(file.get(), 0, ZIP_LENGTH_TO_END, &error), zip_source_free);
+    if (!source) {
+        out_error = std::string("Could not read the staged ZIP file: ") + zip_error_strerror(&error);
         zip_error_fini(&error);
         return false;
     }
+    file.release();
+    std::unique_ptr<zip_t, decltype(&zip_discard)> archive(
+        zip_open_from_source(source.get(), ZIP_RDONLY | ZIP_CHECKCONS, &error), zip_discard);
+    if (!archive) out_error = std::string("Invalid ZIP archive: ") + zip_error_strerror(&error);
+    zip_error_fini(&error);
+    if (!archive) return false;
+    source.release();
 
     const auto count = zip_get_num_entries(archive.get(), 0);
     if (count < 0 || static_cast<std::uint64_t>(count) > limits.max_entries) {
