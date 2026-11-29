@@ -32,6 +32,12 @@ public:
     void start_load_inventory() override;
     void start_check_all(bool force_refresh) override;
     void start_install_indices(std::vector<std::size_t> indices) override;
+    void start_batch_install(std::vector<std::size_t> indices) override;
+    void start_confirm_source(std::size_t index, std::string package_id) override;
+    void start_bind_source(std::size_t index, std::string input) override;
+    void start_restore_upstream(std::size_t index) override;
+    void start_add_app(std::string input) override;
+    void start_release_notes(std::size_t index) override;
     void request_network_reset() override;
     void request_cancel() override;
     void shutdown() override;
@@ -39,18 +45,36 @@ public:
 
 private:
     struct Task {
-        enum class Kind { LoadInventory, CheckAll, InstallIndices, ResetNetwork };
+        enum class Kind { LoadInventory, CheckAll, InstallIndices, BatchInstall, ResetNetwork,
+                          ConfirmSource, BindSource, RestoreUpstream, AddApp, ReleaseNotes };
         Kind kind = Kind::LoadInventory;
         bool force_refresh = false;
-        std::vector<std::size_t> indices;
+        std::vector<std::size_t> indices{};
+        std::size_t index = 0;
+        std::string text{};
     };
 
+    void enqueue(Task task);
     void thread_loop();
     void push_event(WorkerEvent ev);
     std::uint64_t now_epoch() const;
     void handle_load_inventory();
     void handle_check_all(bool force_refresh);
-    void handle_install_indices(const std::vector<std::size_t>& indices);
+    void handle_install_indices(const std::vector<std::size_t>& indices, bool batch);
+    void handle_source_change(const Task& task);
+    void handle_add_app(std::string_view input);
+    void handle_release_notes(std::size_t index);
+    void rebuild_inventory(bool check_custom, bool force_refresh = false,
+                           std::string_view custom_target = {});
+    void publish_inventory(WorkerEvent::Kind kind, bool ok, std::string text);
+    ManagedAppStatus plan_app(const LocalInventoryItem& local, bool check_custom, bool force_refresh,
+                              std::unordered_map<std::string, ReleaseFetchResult>& fetches);
+    bool load_sources(std::string& error);
+    bool set_binding(const SourceBinding& binding, const CustomRepoEntry* custom, std::string& error);
+    InstallResult install_app(const ManagedAppStatus& app, DownloadProgressFn progress);
+    const CatalogSnapshot* snapshot() const;
+
+    std::filesystem::path config_path(std::string_view filename) const;
 
     HttpClient& http_;
     std::filesystem::path sdmc_root_;
@@ -65,15 +89,20 @@ private:
     bool stop_ = false;
     bool shutdown_called_ = false;
     std::atomic<bool> cancel_requested_{false};
-    std::thread thread_;
+
 
     // Worker-owned state (accessed strictly by worker thread)
+    CatalogClient catalog_;
+    SourceBindingStore bindings_;
+    CustomRepoStore custom_repos_;
+    bool sources_loaded_ = false;
     AppConfig config_;
     InstallStateStore state_;
     ReleaseCacheStore cache_;
     bool recovery_required_ = false;
     std::vector<ManagedAppStatus> apps_;
     std::vector<std::shared_ptr<const DecodedIcon>> icons_;
+    std::thread thread_;
 };
 
 } // namespace kaiupdater

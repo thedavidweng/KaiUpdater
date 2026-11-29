@@ -42,6 +42,7 @@ public:
     std::uint32_t viewport_height() const override { return fb_height_; }
 
     InputSnapshot poll_frame() override;
+    SwkbdResult prompt_software_keyboard(const SwkbdRequest& request) override;
     void render(const UpdaterView& view) override;
 
     HttpClient& http_client() { return http_client_; }

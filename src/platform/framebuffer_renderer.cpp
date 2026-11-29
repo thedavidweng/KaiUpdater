@@ -74,7 +74,7 @@ const char* primary_action_label(UpdateStatus st) {
     switch (st) {
     case UpdateStatus::UpdateAvailable: return "Update";
     case UpdateStatus::NotInstalled: return "Install";
-    case UpdateStatus::AssetChanged: return "Reinstall";
+    case UpdateStatus::AssetChanged: return "Reinstall Latest";
     case UpdateStatus::LocalNewer:
     case UpdateStatus::UnknownVersion: return "Overwrite";
     case UpdateStatus::UpToDate: return "Release Notes";
@@ -801,14 +801,9 @@ void FramebufferRenderer::render_sidebar(const RenderSurface& s,
     const int rule_y = tab.y + tab.h + sc(24);
     fill_rect(s, tab.x, rule_y, tab.w, rule_t, pal.list_rule);
 
-    std::size_t pending = 0;
-    for (const auto& row : view.rows) {
-        if (row.status == UpdateStatus::UpdateAvailable || row.status == UpdateStatus::AssetChanged) ++pending;
-    }
-    const std::string apps_value = view.rows.empty()
-        ? "None configured"
-        : (std::to_string(view.rows.size()) + (view.rows.size() == 1 ? " app" : " apps") +
-           (pending > 0 ? ("  ·  " + std::to_string(pending) + (pending == 1 ? " update" : " updates")) : ""));
+    const auto pending = view.update_count;
+    const std::string apps_value = std::to_string(view.total_count) + " apps" +
+        (pending > 0 ? "  ·  " + std::to_string(pending) + " updates" : "");
 
     struct Item { const char* label; std::string value; RgbaColor color; };
     const Item items[] = {
@@ -857,7 +852,14 @@ void FramebufferRenderer::render_list(const RenderSurface& s,
     const int sub_px = sc(22);
 
     const int header_baseline = lay.section_header.y + sc(34);
-    draw_text(s, lay.list_area.x + sc(30), header_baseline, small_px, "Managed Apps", pal.text_secondary);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(InventoryFilter::Count); ++i) {
+        const auto filter = static_cast<InventoryFilter>(i);
+        const auto rect = lay.filter_rect(i);
+        const bool active = view.active_filter == filter;
+        if (active) fill_rounded_rect(s, {rect.x + sc(4), rect.y, rect.w - sc(8), rect.h}, sc(18), pal.highlight_bg);
+        draw_text_centered(s, rect.x + rect.w / 2, header_baseline, small_px, inventory_filter_label(filter),
+                           active ? pal.accent : pal.text_secondary, rect.w - sc(12));
+    }
 
     if (view.rows.empty()) {
         std::vector<DialogItem> items;
@@ -866,20 +868,17 @@ void FramebufferRenderer::render_list(const RenderSurface& s,
         } else {
             items = {
                 {DialogItem::Kind::Icon, {}, pal.text_faint, 'i', 0},
-                {DialogItem::Kind::Title, "No apps to manage", {}, 0, 0},
+                {DialogItem::Kind::Title, view.active_filter == InventoryFilter::All ?
+                    "No apps to manage" : "No apps in this filter", {}, 0, 0},
                 {DialogItem::Kind::Gap, {}, {}, 0, sc(8)},
-                {DialogItem::Kind::Note, "Add apps to sdmc:/config/kaiupdater/repos.json, then restart KaiUpdater.",
-                 pal.text_secondary, 0, 0},
+                {DialogItem::Kind::Note, view.active_filter == InventoryFilter::All ?
+                    "Press Minus to add an app from GitHub." : "Press L or R to change filters.",
+                    pal.text_secondary, 0, 0},
             };
         }
         draw_dialog_content(s, lay.list_area, items, pal, pal.background, 0.f);
         return;
     }
-
-    char count_buf[48] = {};
-    std::snprintf(count_buf, sizeof(count_buf), "%zu / %zu", view.selected + 1, view.rows.size());
-    const int cw = measure_text_width(count_buf, small_px);
-    draw_text(s, lay.list_area.x + lay.list_area.w - sc(30) - cw, header_baseline, small_px, count_buf, pal.text_faint);
 
     std::size_t shown = 0;
     for (std::size_t vi = 0; vi < lay.visible_rows && view.scroll_offset + vi < view.rows.size(); ++vi) {
@@ -928,7 +927,7 @@ void FramebufferRenderer::render_list(const RenderSurface& s,
             draw_check_mark(s, right_edge - check, r.y + (r.h - check) / 2, check, pal.accent);
             right_edge -= check + sc(18);
         }
-        const char* label = update_status_label(row.status);
+        const char* label = row.catalog_status ? catalog_app_status_label(*row.catalog_status) : update_status_label(row.status);
         const int label_w = measure_text_width(label, small_px);
         draw_text(s, right_edge - label_w, centered_baseline(r.y, r.h, small_px), small_px, label, status_color(row.status, pal));
 
@@ -936,7 +935,10 @@ void FramebufferRenderer::render_list(const RenderSurface& s,
         const int text_w = std::max(sc(160), right_edge - label_w - sc(32) - text_x);
         draw_text(s, text_x, r.y + sc(50), name_px, row.name, pal.text_primary, text_w);
 
-        const std::string from = row.repo + "  ·  " + (row.local_version.empty() ? "Not installed" : row.local_version);
+        const auto local = row.local_version.empty() ?
+            (row.installed ? (row.repo.empty() ? row.target_rel : "Version unavailable") : "Not installed") :
+            row.local_version;
+        const std::string from = (row.repo.empty() ? "" : row.repo + "  ·  ") + local;
         const int sub_y = r.y + sc(86);
         draw_text(s, text_x, sub_y, sub_px, from, pal.text_faint, text_w);
         if (!row.remote_version.empty() && is_actionable(row.status)) {
@@ -975,6 +977,7 @@ void FramebufferRenderer::render_footer(const RenderSurface& s,
 
     std::vector<Hint> hints;
     switch (view.modal) {
+    case ModalKind::SourceMenu:
     case ModalKind::ConfirmAction:
         hints = {{'A', "OK"}, {'B', "Cancel"}};
         break;
@@ -990,12 +993,13 @@ void FramebufferRenderer::render_footer(const RenderSurface& s,
     case ModalKind::None:
         if (view.busy) {
             hints = {{'B', "Cancel"}, {'+', "Exit"}};
-        } else if (view.rows.empty()) {
-            hints = {{'+', "Exit"}};
         } else {
-            const UpdateStatus st = view.rows[std::min(view.selected, view.rows.size() - 1)].status;
-            hints = {{'A', primary_action_label(st)}, {'X', "Check All"}, {'Y', "Update All"},
-                     {'R', "Release Notes"}, {'+', "Exit"}};
+            if (!view.rows.empty()) {
+                const auto& row = view.rows[std::min(view.selected, view.rows.size() - 1)];
+                hints.push_back({'A', row.catalog_status == CatalogAppStatus::SourceConfirmationRequired
+                    ? "Confirm Source" : primary_action_label(row.status)});
+            }
+            hints.insert(hints.end(), {{'X', "Check All"}, {'Y', "Update All"}, {'-', "Manage Sources"}, {'+', "Exit"}});
         }
         break;
     }
@@ -1102,12 +1106,43 @@ void FramebufferRenderer::render_modal(const RenderSurface& s,
         return;
     }
 
+    if (view.modal == ModalKind::SourceMenu) {
+        draw_text_centered(s, box.x + box.w / 2, box.y + sc(66), sc(36), view.modal_title, pal.text_primary, box.w);
+        for (std::size_t i = 0; i < view.menu_items.size(); ++i) {
+            draw_dialog_button(s, lay.source_menu_item_rect(i), view.menu_items[i], view.menu_selected == i, pal);
+        }
+        fill_rect(s, box.x, lay.modal_close_btn.y, box.w, rule_t, rule);
+        draw_dialog_button(s, lay.modal_close_btn, "Close", false, pal);
+        return;
+    }
+
     if (view.modal == ModalKind::ConfirmAction) {
         const Rect& confirm = lay.modal_confirm_btn;
-        items.push_back({DialogItem::Kind::Title, view.modal_title, {}, 0, 0});
-        items.push_back(gap);
-        add_body(pal.text_secondary);
-        draw_dialog_content(s, Rect{box.x, box.y, box.w, confirm.y - box.y}, items, pal, pal.dialog_bg, 0.f);
+        const int pad = sc(52);
+        const int title_px = sc(38);
+        const int body_px = sc(25);
+        const int top = box.y + sc(95);
+        const int line_h = sc(34);
+        const int capacity = std::max(1, (confirm.y - top - sc(16)) / line_h);
+        draw_text_centered(s, box.x + box.w / 2, box.y + sc(65), title_px,
+                           view.modal_title, pal.text_primary, box.w - 2 * pad);
+        std::vector<std::string> lines;
+        for (const auto& paragraph : split_lines(view.modal_body)) {
+            for (auto& line : wrap_text(paragraph, body_px, box.w - 2 * pad)) lines.push_back(std::move(line));
+        }
+        const int last = std::max(0, static_cast<int>(lines.size()) - capacity);
+        const int start = std::min(view.notes_scroll, last);
+        for (int i = 0; i < capacity && start + i < static_cast<int>(lines.size()); ++i) {
+            const auto& line = lines[start + i];
+            draw_text(s, box.x + pad, centered_baseline(top + i * line_h, line_h, body_px), body_px,
+                      line, line.starts_with("WARNING") ? pal.warning : pal.text_secondary, box.w - 2 * pad);
+        }
+        if (last > 0) {
+            const int thumb_h = sc(36);
+            const int track = capacity * line_h;
+            fill_rounded_rect(s, {box.x + box.w - sc(24), top + (track - thumb_h) * start / last,
+                                  sc(6), thumb_h}, sc(3), pal.text_faint);
+        }
         fill_rect(s, box.x, confirm.y, box.w, rule_t, rule);
         fill_rect(s, confirm.x, confirm.y + sc(22), rule_t, confirm.h - sc(44), rule);
         draw_dialog_button(s, lay.modal_cancel_btn, "Cancel", !view.modal_focus_confirm, pal);

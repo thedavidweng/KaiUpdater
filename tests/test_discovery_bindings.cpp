@@ -1,0 +1,532 @@
+#include <algorithm>
+#include <cassert>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <thread>
+
+#include "kaiupdater/async_worker.hpp"
+#include "kaiupdater/sha256.hpp"
+#include "kaiupdater/updater_shell.hpp"
+
+using namespace kaiupdater;
+
+namespace {
+
+using Bytes = std::vector<std::uint8_t>;
+using Kind = WorkerEvent::Kind;
+using Status = CatalogAppStatus;
+using Level = IdentificationLevel;
+namespace fs = std::filesystem;
+
+struct Scratch {
+    fs::path root = fs::path("build-host") / ("discovery-" + std::to_string(std::random_device{}()));
+    Scratch() { fs::create_directories(root); }
+    ~Scratch() { fs::remove_all(root); }
+    fs::path config(std::string_view name) const { return root / "config/kaiupdater" / name; }
+};
+
+void put(const fs::path& path, std::string_view value) {
+    fs::create_directories(path.parent_path());
+    std::ofstream file(path, std::ios::binary);
+    file.write(value.data(), static_cast<std::streamsize>(value.size()));
+    assert(file);
+}
+
+void put(const fs::path& path, const Bytes& data) {
+    put(path, std::string_view(reinterpret_cast<const char*>(data.data()), data.size()));
+}
+
+Bytes nro(std::string_view version, std::string_view title = "Starship", std::string_view author = "Port Team") {
+    constexpr std::size_t aset = 0x200;
+    constexpr std::size_t nacp = aset + 0x38;
+    Bytes bytes(nacp + 0x4000);
+    const auto write = [&](std::size_t offset, std::uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i) bytes[offset + i] = static_cast<std::uint8_t>(value >> (i * 8));
+    };
+    write(4, 0x80);
+    write(0x10, 0x304f524e);
+    write(0x18, aset);
+    write(0x80, 0x30444f4d);
+    write(0x9c, 0x304e554f);
+    write(0xa0, 2);
+    write(0xa4, 1);
+    write(aset, 0x54455341);
+    write(aset + 24, 0x38);
+    write(aset + 32, 0x4000);
+    std::ranges::copy(title, bytes.begin() + nacp);
+    std::ranges::copy(author, bytes.begin() + nacp + 0x200);
+    std::ranges::copy(version, bytes.begin() + nacp + 0x3060);
+    return bytes;
+}
+
+struct Package {
+    std::string id;
+    std::string repo;
+    unsigned repo_id;
+    std::string digest;
+    std::size_t size;
+    std::string version = "2.0";
+    std::string verified = "2099-12-02T00:00:00Z";
+    std::string filename() const { return id + ".nro"; }
+    std::string url() const { return "https://github.com/" + repo + "/releases/download/release/" + filename(); }
+};
+
+std::string catalog(std::initializer_list<Package> packages) {
+    std::string rows;
+    for (const auto& pkg : packages) {
+        if (!rows.empty()) rows += ',';
+        rows += R"({"package_id":")" + pkg.id + R"(","github_repo_id":)" + std::to_string(pkg.repo_id) +
+            R"(,"repo_slug":")" + pkg.repo + R"(","canonical_repo_url":"https://github.com/)" + pkg.repo +
+            R"(","title":"Starship","author":"Port Team","normalized_title":"starship","normalized_author":"port team",)"
+            R"("nacp_version":")" + pkg.version + R"(","nacp_lang_slot":0,"release_id":17,"release_tag":"release",)"
+            R"("release_title":"New release","published_at":"2099-12-01T00:00:00Z","channel":"stable",)"
+            R"("install_type":"nro","platform":"switch2","oun0_version":1,"abi_revision":0,"default_target_rel":"switch/)" +
+            pkg.filename() + R"(","identity_aliases":[{"normalized_title":"former name","normalized_author":"port team"}],)"
+            R"("asset":{"id":3,"name":")" + pkg.filename() + R"(","download_url":")" + pkg.url() +
+            R"(","size":)" + std::to_string(pkg.size) + R"(,"sha256":")" + pkg.digest +
+            R"(","updated_at":"2099-12-01T00:00:00Z","upstream_digest_verified":true},"last_verified_at":")" +
+            pkg.verified + R"("})";
+    }
+    return R"({"schema_version":1,"generated_at":"2099-12-02T00:00:00Z","packages":[)" + rows +
+        R"(],"kaihen":{"repo_slug":"ouncebrew/kaihen","github_repo_id":1,"canonical_repo_url":"https://github.com/ouncebrew/kaihen",)"
+        R"("releases":[{"tag":"1","published_at":"2099-12-01T00:00:00Z","layout":"flat_legacy",)"
+        R"("required_files":{"game/main":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},"optional_files":{"hbmenu.nro":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}]}})";
+}
+
+class Http final : public HttpClient {
+public:
+    std::string snapshot;
+    std::string date = "Thu, 03 Dec 2099 00:00:00 GMT";
+    std::string release;
+    std::vector<std::string> requests;
+    std::vector<std::string> downloads;
+    Bytes download;
+
+    HttpResponse get(const HttpRequest& request, const std::atomic<bool>*) override {
+        requests.push_back(request.url);
+        HttpResponse result;
+        result.status_code = 200;
+        if (request.url == kOfficialCatalogUrl) {
+            if (snapshot.empty()) result.status_code = 503;
+            result.body = snapshot;
+            result.headers.push_back({"Date", date});
+        } else {
+            result.body = release;
+        }
+        return result;
+    }
+
+    bool download_to_file(const HttpRequest& request, const fs::path& dest, DownloadProgressFn progress,
+                          const std::atomic<bool>*, HttpResponse& result) override {
+        downloads.push_back(request.url);
+        put(dest, download);
+        result.status_code = 200;
+        return !progress || progress(download.size(), download.size());
+    }
+};
+
+WorkerEvent await(AsyncWorker& worker, Kind kind) {
+    for (int i = 0; i < 1000; ++i) {
+        std::vector<WorkerEvent> events;
+        worker.poll_events(events);
+        for (auto& event : events) if (event.kind == kind) return std::move(event);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    assert(false && "worker event timed out");
+    std::abort();
+}
+
+const ManagedAppStatus& app(const WorkerEvent& event, std::string_view target) {
+    const auto found = std::ranges::find_if(event.apps, [&](const auto& item) {
+        return item.local.entry.canonical_target_rel == target;
+    });
+    assert(found != event.apps.end());
+    return *found;
+}
+
+std::size_t index_of(const WorkerEvent& event, std::string_view target) {
+    return static_cast<std::size_t>(&app(event, target) - event.apps.data());
+}
+
+void test_discovery_and_hash_cache() {
+    Scratch sd;
+    const auto first = nro("1.0");
+    const auto second = nro("2.0");
+    put(sd.root / "switch/Standalone.NRO", first);
+    put(sd.root / "switch/dir/Child.nro", first);
+    put(sd.root / "switch/broken.nro", "bad");
+    auto no_nacp = first;
+    no_nacp.resize(0x200);
+    put(sd.root / "switch/no-nacp.nro", no_nacp);
+    for (const auto* excluded : {"switch/dir/nested/deep.nro", "switch/tmp/staged.nro", "switch/.hidden.nro",
+                                 "switch/.hidden/child.nro", "switch/hbmenu.nro", "hbmenu.nro",
+                                 "switch/KaiUpdater/KaiUpdater.nro", "config/kaiupdater/tmp/staged.nro"}) {
+        put(sd.root / excluded, first);
+    }
+    fs::create_directory_symlink(fs::absolute(sd.root / "config/kaiupdater/tmp"), sd.root / "switch/linked");
+    SourceBinding binding;
+    binding.canonical_target_rel = "switch/Absent.nro";
+    binding.repo_slug = "team/absent";
+    binding.confirmed = true;
+    SourceBindingStore bindings;
+    bindings.entries.emplace(binding.canonical_target_rel, binding);
+    CustomRepoStore custom;
+    InstallStateStore state;
+    const auto cache = sd.config("local_hashes.json");
+    const auto scan = [&] {
+        return discover_local_inventory(sd.root, cache, bindings, custom, state, "switch/KaiUpdater/KaiUpdater.nro");
+    };
+    const auto inventory = scan();
+    assert(inventory.size() == 5 && !inventory.back().installed);
+    const auto look = [](const auto& items, std::string_view target) -> const LocalInventoryItem& {
+        const auto it = std::ranges::find_if(items, [&](const auto& item) { return item.entry.id == target; });
+        assert(it != items.end());
+        return *it;
+    };
+    assert(look(inventory, "switch/dir/Child.nro").nro.valid_nacp);
+    assert(!look(inventory, "switch/broken.nro").nro.valid_nro);
+    assert(!look(inventory, "switch/no-nacp.nro").nro.valid_nacp);
+    const auto path = sd.root / "switch/Standalone.NRO";
+    const auto time = fs::last_write_time(path);
+    put(path, second);
+    fs::last_write_time(path, time);
+    const auto cached = scan();
+    assert(look(cached, "switch/Standalone.NRO").disk_sha256 == sha256_hex(first));
+    fs::last_write_time(path, time + std::chrono::seconds(10));
+    const auto updated = scan();
+    assert(look(updated, "switch/Standalone.NRO").disk_sha256 == sha256_hex(second));
+    assert(look(updated, "switch/Standalone.NRO").effective_local_version == "2.0");
+}
+
+void test_catalog_identity_and_switching() {
+    Scratch sd;
+    constexpr std::string_view target = "switch/Starship/local.nro";
+    const auto old = nro("1.0", " Former Name ", "Port Team");
+    const auto current = nro("2.0");
+    put(sd.root / target, old);
+    put(sd.root / "switch/starship-fork.nro", nro("1.0", "Unrelated", "Other"));
+    put(sd.root / "switch/unidentified.nro", nro("1.0", "Unknown", "Other"));
+
+    Package upstream{"starship-main", "first/starship", 21, sha256_hex(current), current.size()};
+    const auto fork_nro = nro("20261128.1");
+    Package fork{"starship-fork", "second/starship", 22, sha256_hex(fork_nro), fork_nro.size(), "20261128.1"};
+    Http http;
+    http.snapshot = catalog({upstream, fork});
+    http.download = current;
+    AsyncWorker worker(http, sd.root);
+    worker.start_load_inventory();
+    assert(await(worker, Kind::InventoryLoaded).ok);
+    worker.start_check_all(false);
+    auto event = await(worker, Kind::CheckFinished);
+    assert(http.requests == std::vector<std::string>{std::string(kOfficialCatalogUrl)});
+    const auto& match = app(event, target);
+    assert(match.identification_level == Level::NacpHeuristic);
+    assert(match.catalog_status == Status::SourceConfirmationRequired && match.catalog_candidates.size() == 2);
+    assert(app(event, "switch/starship-fork.nro").identification_level == Level::FilenameSuggestion);
+    assert(app(event, "switch/unidentified.nro").identification_level == Level::Unidentified);
+    assert(select_batch_update_indices(event.apps).empty());
+
+    worker.start_confirm_source(index_of(event, target), upstream.id);
+    event = await(worker, Kind::SourceChanged);
+    assert(event.ok && app(event, target).binding->confirmed);
+    assert(app(event, target).catalog_status == Status::UpdateAvailable);
+    assert(select_batch_update_indices(event.apps) == std::vector{index_of(event, target)});
+
+    worker.start_install_indices({index_of(event, target)});
+    assert(await(worker, Kind::BatchFinished).succeeded == 1);
+    InstallStateStore state;
+    std::string error;
+    assert(state.load(sd.config("state.json"), error));
+    auto installed = state.find(std::string(target));
+    assert(installed && installed->repo == upstream.repo && installed->package_id == upstream.id &&
+           installed->github_repo_id == upstream.repo_id && installed->nacp_version == "2.0");
+
+    worker.start_load_inventory();
+    event = await(worker, Kind::InventoryLoaded);
+    assert(app(event, target).identification_level == Level::PersistedBinding);
+    assert(app(event, target).binding->repo_slug == upstream.repo);
+    worker.start_bind_source(index_of(event, target), fork.repo);
+    event = await(worker, Kind::SourceChanged);
+    assert(event.ok && app(event, target).binding->can_restore_upstream());
+    assert(app(event, target).catalog_status == Status::UpdateAvailable);
+    assert(select_batch_update_indices(event.apps).empty());
+    assert(state.load(sd.config("state.json"), error) && state.find(std::string(target))->repo == upstream.repo);
+
+    http.download = fork_nro;
+    worker.start_install_indices({index_of(event, target)});
+    assert(await(worker, Kind::BatchFinished).succeeded == 1);
+    worker.start_load_inventory();
+    event = await(worker, Kind::InventoryLoaded);
+    assert(!app(event, target).binding->source_switched_pending_install);
+    assert(state.load(sd.config("state.json"), error) && state.size() == 1);
+    assert(state.find(std::string(target))->repo == fork.repo);
+
+    worker.start_restore_upstream(index_of(event, target));
+    event = await(worker, Kind::SourceChanged);
+    assert(event.ok && !app(event, target).binding->can_restore_upstream());
+    assert(app(event, target).binding->source_switched_pending_install);
+    assert(state.load(sd.config("state.json"), error) && state.size() == 1);
+
+    put(sd.root / target, nro("1.0", "Conflicting", "Different"));
+    fs::last_write_time(sd.root / target, fs::file_time_type::clock::now() + std::chrono::seconds(20));
+    worker.start_check_all(false);
+    event = await(worker, Kind::CheckFinished);
+    assert(app(event, target).identity_conflict && app(event, target).catalog_status == Status::SourceConfirmationRequired);
+    assert(app(event, target).local.state_invalidated_externally && app(event, target).local.effective_local_version == "1.0");
+    worker.start_confirm_source(index_of(event, target), upstream.id);
+    event = await(worker, Kind::SourceChanged);
+    assert(event.ok && !app(event, target).identity_conflict);
+
+    upstream.repo_id = 77;
+    http.snapshot = catalog({upstream});
+    worker.start_check_all(false);
+    event = await(worker, Kind::CheckFinished);
+    assert(app(event, target).identity_conflict && app(event, target).binding->github_repo_id == 21);
+    worker.start_bind_source(index_of(event, "switch/unidentified.nro"), upstream.repo);
+    event = await(worker, Kind::SourceChanged);
+    assert(event.ok && app(event, "switch/unidentified.nro").binding->confirmed);
+    assert(std::ranges::all_of(http.requests, [](const auto& url) { return url == kOfficialCatalogUrl; }));
+}
+
+void test_single_heuristic_survives_restart() {
+    Scratch sd;
+    const std::string target = "switch/personal-name.nro";
+    put(sd.root / target, nro("1.0"));
+    const auto remote = nro("2.0");
+    const Package upstream{"starship", "team/starship", 33, sha256_hex(remote), remote.size()};
+    Http http;
+    http.snapshot = catalog({upstream});
+    {
+        AsyncWorker worker(http, sd.root);
+        worker.start_load_inventory();
+        assert(await(worker, Kind::InventoryLoaded).ok);
+        worker.start_check_all(false);
+        auto event = await(worker, Kind::CheckFinished);
+        const auto& proposed = app(event, target);
+        assert(proposed.identification_level == Level::NacpHeuristic);
+        assert(proposed.catalog_status == Status::SourceConfirmationRequired && proposed.catalog_candidates.size() == 1);
+        worker.start_confirm_source(index_of(event, target), upstream.id);
+        assert(await(worker, Kind::SourceChanged).ok);
+    }
+    http.requests.clear();
+    AsyncWorker restarted(http, sd.root);
+    restarted.start_load_inventory();
+    const auto event = await(restarted, Kind::InventoryLoaded);
+    const auto& installed = app(event, target);
+    assert(installed.identification_level == Level::PersistedBinding && installed.binding->confirmed);
+    assert(installed.catalog_status == Status::StaleMetadata && http.requests.empty());
+}
+
+void test_exact_matches_and_freshness() {
+    Scratch sd;
+    const auto local = nro("1.0");
+    const auto remote = nro("2.0");
+    const std::string target = "switch/exact.nro";
+    put(sd.root / target, local);
+    Package first{"first", "team/first", 31, sha256_hex(local), local.size(), "1.0"};
+    Package second{"second", "team/second", 32, sha256_hex(local), local.size(), "1.0"};
+    Http http;
+    http.snapshot = catalog({first, second});
+    AsyncWorker worker(http, sd.root);
+    worker.start_load_inventory();
+    assert(await(worker, Kind::InventoryLoaded).ok);
+    worker.start_check_all(false);
+    auto event = await(worker, Kind::CheckFinished);
+    assert(app(event, target).identification_level == Level::ExactSha256);
+    assert(app(event, target).catalog_status == Status::SourceConfirmationRequired);
+    assert(app(event, target).catalog_candidates.size() == 2 && !app(event, target).binding);
+    http.snapshot = catalog({first});
+    worker.start_check_all(false);
+    event = await(worker, Kind::CheckFinished);
+    const auto& exact = app(event, target);
+    assert(exact.identification_level == Level::ExactSha256 && exact.catalog_status == Status::UpToDate);
+    assert(exact.binding->confirmed && exact.binding->original_repo_slug == first.repo);
+
+    first.digest = sha256_hex(remote);
+    http.snapshot = catalog({first, second});
+    worker.start_check_all(false);
+    event = await(worker, Kind::CheckFinished);
+    assert(app(event, target).binding->repo_slug == first.repo);
+    assert(app(event, target).catalog_status == Status::DifferentBuildReplacedAsset);
+    assert(select_batch_update_indices(event.apps).empty());
+
+    first.version = "2.0";
+    first.verified = "2099-11-29T00:00:00Z";
+    http.snapshot = catalog({first, second});
+    worker.start_check_all(false);
+    event = await(worker, Kind::CheckFinished);
+    assert(app(event, target).catalog_status == Status::StaleMetadata);
+    assert(select_batch_update_indices(event.apps).empty());
+    first.verified = "2099-12-02T00:00:00Z";
+    http.snapshot = catalog({first, second});
+    worker.start_check_all(false);
+    event = await(worker, Kind::CheckFinished);
+    assert(select_batch_update_indices(event.apps).size() == 1);
+
+    // An external change with identical size and mtime bypasses the cache key,
+    // but the transaction hashes the actual destination and refuses promotion.
+    const auto path = sd.root / target;
+    const auto time = fs::last_write_time(path);
+    put(path, nro("1.1"));
+    fs::last_write_time(path, time);
+    http.download = remote;
+    worker.start_batch_install({index_of(event, target)});
+    assert(await(worker, Kind::BatchFinished).failed == 1);
+    assert(parse_nro_file(path).display_version == "1.1");
+
+    http.snapshot.clear();
+    worker.start_check_all(false);
+    event = await(worker, Kind::CheckFinished);
+    assert(app(event, target).catalog_status == Status::StaleMetadata);
+    assert(select_batch_update_indices(event.apps).empty());
+}
+
+void test_legacy_migration() {
+    Scratch sd;
+    put(sd.config("repos.json"), R"({"apps":[{"name":"Name","repo":"Owner/Legacy","asset":"Legacy*.nro","type":"nro","target":"sdmc:/switch//Legacy.nro","prerelease":true,"sha256_asset":"SHA256SUMS"}]})");
+    put(sd.config("state.json"), R"({"schema_version":1,"records":{
+        "older/fork|switch/Legacy.nro":{"release_id":1,"installed_at":10},
+        "Owner/Legacy|switch/Legacy.nro":{"target_path":"sdmc:/switch//Legacy.nro","release_id":2,"release_tag":"old","asset_id":4,"asset_name":"Legacy.nro","installed_paths":["switch/Legacy.nro","switch/resource.dat"],"installed_at":20},
+        "third/fork|switch/Legacy.nro":{"repo":"Owner/Legacy","release_id":3,"release_tag":"release","asset_id":7,"asset_name":"Legacy.nro","installed_paths":["switch/Legacy.nro","switch/resource.dat"],"installed_sha256":"retained","installed_at":20}
+    }})");
+    Http http;
+    AsyncWorker worker(http, sd.root);
+    worker.start_load_inventory();
+    auto event = await(worker, Kind::InventoryLoaded);
+    const auto& legacy = app(event, "switch/Legacy.nro");
+    assert(event.ok && legacy.binding->confirmed && legacy.binding->source_kind == SourceKind::CustomRepo);
+    CustomRepoStore custom;
+    SourceBindingStore sources;
+    InstallStateStore state;
+    std::string error;
+    assert(custom.load(sd.config("custom_repos.json"), error) && custom.entries.size() == 1);
+    assert(sources.load(sd.config("bindings.json"), error) && sources.entries.size() == 1);
+    const auto& entry = custom.entries.begin()->second;
+    assert(entry.name == "Name" && entry.repo == "Owner/Legacy" && entry.asset == "Legacy*.nro" &&
+           entry.target == "sdmc:/switch//Legacy.nro" && entry.prerelease && entry.sha256_asset == "SHA256SUMS");
+    assert(state.load(sd.config("state.json"), error) && state.size() == 1);
+    const auto record = state.find("switch/Legacy.nro");
+    assert(record && record->repo == "Owner/Legacy" && record->target_path == record->canonical_target_rel &&
+           record->release_id == 3 && record->release_tag == "release" && record->asset_id == 7 &&
+           record->asset_name == "Legacy.nro" && record->installed_paths.size() == 2 &&
+           record->installed_sha256 == "retained" && record->installed_at == 20);
+    std::string migrated;
+    assert(read_file_bounded(sd.config("state.json"), 8192, migrated, error));
+    assert(migrated.find("\"schema_version\": 2") != std::string::npos);
+    assert(migrated.find("|switch/") == std::string::npos);
+    assert(fs::exists(sd.config("repos.json")));
+}
+
+class KeyboardPlatform final : public PlatformServices {
+public:
+    std::string input;
+    bool success = false;
+    bool prompted = false;
+    UpdaterView view;
+
+    ServiceResult init_exit_lock() override { return {}; }
+    void exit_exit_lock() override {}
+    ServiceResult init_display() override { return {}; }
+    ServiceResult resize_display() override { return {}; }
+    void exit_display() override {}
+    ServiceResult init_input() override { return {}; }
+    void exit_input() override {}
+    ServiceResult init_network() override { return {}; }
+    void reset_network() override {}
+    void exit_network() override {}
+    ServiceResult init_shared_font() override { return {}; }
+    void exit_shared_font() override {}
+    bool read_dark_theme() override { return true; }
+    bool is_network_connected() override { return true; }
+    std::uint32_t viewport_width() const override { return 1280; }
+    std::uint32_t viewport_height() const override { return 720; }
+
+    InputSnapshot poll_frame() override {
+        assert(++frames_ < 2000);
+        if (!view.busy && !opened_) {
+            opened_ = true;
+            return {.minus_held = true};
+        }
+        if (view.modal == ModalKind::SourceMenu && !prompted) return {.a_held = true};
+        if (prompted && !view.busy && released_) {
+            success = view.modal != ModalKind::Error;
+            return {.plus_held = true};
+        }
+        if (prompted) released_ = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        return {};
+    }
+
+    SwkbdResult prompt_software_keyboard(const SwkbdRequest& request) override {
+        assert(request.header_text == "Add App from GitHub URL" && request.max_len == 256);
+        prompted = true;
+        return {true, input};
+    }
+
+    void render(const UpdaterView& current) override { view = current; }
+
+private:
+    bool opened_ = false;
+    bool released_ = false;
+    int frames_ = 0;
+};
+
+void test_keyboard_add_app() {
+    const auto contents = nro("2.0");
+    const Package pkg{"starship", "team/starship", 33, sha256_hex(contents), contents.size()};
+    const auto exercise = [&](std::string input, bool setup_catalog, bool expected_ok, std::string_view api = {}) {
+        Scratch sd;
+        Http http;
+        http.download = contents;
+        http.release = R"({"id":8,"tag_name":"release/2","assets":[{"id":9,"name":"Custom.NRO",)"
+            R"("browser_download_url":"https://github.com/team/custom/releases/asset","size":)" +
+            std::to_string(contents.size()) + R"(,"digest":"sha256:)" + sha256_hex(contents) + R"("}]})";
+        if (setup_catalog) put(sd.config("catalog_v1.json"), catalog({pkg}));
+        AsyncWorker worker(http, sd.root);
+        KeyboardPlatform platform;
+        platform.input = std::move(input);
+        AppShell shell(platform, worker);
+        assert(shell.run().reason == ShellExitReason::UserPlus && platform.prompted);
+        assert(platform.success == expected_ok);
+        assert(http.downloads.size() == static_cast<std::size_t>(expected_ok));
+        if (!expected_ok) {
+            assert(http.requests.empty());
+            return;
+        }
+        const auto rel = setup_catalog ? "switch/starship.nro" : "switch/custom/Custom.NRO";
+        assert(parse_nro_file(sd.root / rel).display_version == "2.0");
+        SourceBindingStore bindings;
+        std::string error;
+        assert(bindings.load(sd.config("bindings.json"), error));
+        const auto& binding = bindings.entries.at(rel);
+        assert(binding.confirmed && binding.confirmed_local_sha256 == sha256_hex(contents));
+        assert(binding.source_kind == (setup_catalog ? SourceKind::CatalogPackage : SourceKind::CustomRepo));
+        if (api.empty()) assert(http.requests.empty());
+        else {
+            assert(http.requests == std::vector<std::string>{std::string(api)});
+            CustomRepoStore custom;
+            assert(custom.load(sd.config("custom_repos.json"), error) && custom.entries.size() == 1);
+            assert(custom.entries.begin()->second.asset == "Custom.NRO");
+            assert(custom.entries.begin()->second.pinned_tag == (api.ends_with("release%2F2") ? "release/2" : ""));
+        }
+    };
+    exercise("https://github.com/Team/Starship", true, true);
+    exercise("https://github.com/team/custom", false, true, "https://api.github.com/repos/team/custom/releases/latest");
+    exercise("https://github.com/team/custom/releases/tag/release/2", false, true,
+             "https://api.github.com/repos/team/custom/releases/tags/release%2F2");
+    exercise("ouncebrew/kaihen", false, false);
+    exercise("https://github.com/NerdsMcGee/kaihen-ftpd-plugin", false, false);
+}
+
+} // namespace
+
+int main() {
+    test_discovery_and_hash_cache();
+    test_legacy_migration();
+    test_catalog_identity_and_switching();
+    test_single_heuristic_survives_restart();
+    test_exact_matches_and_freshness();
+    test_keyboard_add_app();
+}

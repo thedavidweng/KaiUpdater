@@ -8,7 +8,8 @@
 
 #include "kaiupdater/asset_matcher.hpp"
 #include "kaiupdater/github_client.hpp"
-#include "kaiupdater/install_state.hpp"
+#include "kaiupdater/local_discovery.hpp"
+#include "kaiupdater/version.hpp"
 
 namespace kaiupdater {
 
@@ -42,12 +43,25 @@ struct ManagedAppStatus {
     bool has_cryptographic_verification = false;
     bool configured_checksum_missing = false;
     std::string status_detail;
+    std::optional<CatalogAppStatus> catalog_status;
+    IdentificationLevel identification_level = IdentificationLevel::Unidentified;
+    std::vector<CatalogCandidate> catalog_candidates;
+    std::optional<SourceBinding> binding;
+    std::string remote_nacp_version;
+    bool identity_conflict = false;
+    bool auto_batch_eligible = true;
+    bool explicit_install_confirmation = false;
 };
 
 ManagedAppStatus resolve_app_status(
     const LocalInventoryItem& local,
     const ReleaseFetchResult& fetch,
     std::string_view self_nro_rel_path = "switch/KaiUpdater/KaiUpdater.nro");
+
+ManagedAppStatus resolve_catalog_status(const LocalInventoryItem& local,
+                                        const CatalogPackageRecord& pkg, bool fresh);
+bool can_install_app(const ManagedAppStatus& app);
+const char* app_status_label(const ManagedAppStatus& app);
 
 /// Returns indices of entries eligible for unattended batch update (UpdateAvailable only).
 std::vector<std::size_t> select_batch_update_indices(std::span<const ManagedAppStatus> apps);

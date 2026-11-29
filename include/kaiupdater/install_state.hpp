@@ -13,7 +13,6 @@
 namespace kaiupdater {
 
 struct InstallationRecord {
-    std::string repo_id;
     std::string repo;
     std::string target_path; // SD-relative path
     std::uint64_t release_id = 0;
@@ -23,6 +22,10 @@ struct InstallationRecord {
     std::vector<std::string> installed_paths;
     std::string installed_sha256;
     std::uint64_t installed_at = 0;
+    std::string canonical_target_rel{};
+    std::string package_id{};
+    std::uint64_t github_repo_id = 0;
+    std::string nacp_version{};
 };
 
 class InstallStateStore {
@@ -30,16 +33,18 @@ public:
     bool load(const std::filesystem::path& path, std::string& out_error);
     bool save(const std::filesystem::path& path, std::string& out_error) const;
 
-    std::optional<InstallationRecord> find(const std::string& repo_id) const;
+    std::optional<InstallationRecord> find(const std::string& canonical_target_rel) const;
     void upsert(InstallationRecord record);
-    void remove(const std::string& repo_id);
+    void remove(const std::string& canonical_target_rel);
     /// Copies records from `other` that this store does not already contain.
     void merge_missing_from(const InstallStateStore& other);
 
+    bool needs_migration() const { return needs_migration_; }
     std::size_t size() const { return records_.size(); }
 
 private:
     std::unordered_map<std::string, InstallationRecord> records_;
+    bool needs_migration_ = false;
 };
 
 struct LocalInventoryItem {

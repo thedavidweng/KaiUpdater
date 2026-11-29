@@ -124,7 +124,7 @@ public:
     const std::optional<CatalogSnapshot>& snapshot() const { return snapshot_; }
     std::optional<CatalogSnapshotSource> snapshot_source() const { return source_; }
 
-    CatalogRefreshResult refresh_catalog();
+    CatalogRefreshResult refresh_catalog(const std::atomic<bool>* cancel_flag = nullptr);
     std::optional<std::uint64_t> server_now_epoch() const;
     bool is_catalog_fresh_for_batch() const;
     bool is_package_fresh_for_batch(const CatalogPackageRecord& package) const;

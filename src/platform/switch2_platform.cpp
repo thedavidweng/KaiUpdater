@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <turbojpeg.h>
+#include <switch/applets/swkbd.h>
 
 #include "NotoSans-Regular_ttf.h"
 #include "NotoSansThai-Regular_ttf.h"
@@ -295,6 +296,26 @@ bool Switch2PlatformServices::is_network_connected() {
     return status == NifmInternetConnectionStatus_Connected;
 }
 
+SwkbdResult Switch2PlatformServices::prompt_software_keyboard(const SwkbdRequest& request) {
+    SwkbdConfig kbd{};
+    if (R_FAILED(swkbdCreate(&kbd, 0))) return {};
+    swkbdConfigMakePresetDefault(&kbd);
+    swkbdConfigSetHeaderText(&kbd, request.header_text.c_str());
+    swkbdConfigSetGuideText(&kbd, request.guide_text.c_str());
+    swkbdConfigSetInitialText(&kbd, request.initial_text.c_str());
+    swkbdConfigSetOkButtonText(&kbd, "Submit");
+    swkbdConfigSetLeftOptionalSymbolKey(&kbd, "/");
+    swkbdConfigSetRightOptionalSymbolKey(&kbd, "-");
+    const auto max_len = std::min<std::size_t>(request.max_len, 500);
+    swkbdConfigSetStringLenMax(&kbd, static_cast<u32>(max_len));
+    std::array<char, 2001> text{};
+    const Result result = swkbdShow(&kbd, text.data(), text.size());
+    swkbdClose(&kbd);
+    boundary_reset_pending_.store(true, std::memory_order_release);
+    if (R_FAILED(result)) return {};
+    return {true, text.data()};
+}
+
 InputSnapshot Switch2PlatformServices::poll_frame() {
     InputSnapshot snap;
     snap.applet_running = appletMainLoop();
@@ -331,6 +352,7 @@ InputSnapshot Switch2PlatformServices::poll_frame() {
             snap.y_held = (held & HidNpadButton_Y) != 0;
             snap.l_held = (held & HidNpadButton_L) != 0;
             snap.r_held = (held & HidNpadButton_R) != 0;
+            snap.minus_held = (held & HidNpadButton_Minus) != 0;
             snap.plus_held = (held & HidNpadButton_Plus) != 0;
 
             HidTouchScreenState touch{};

@@ -35,6 +35,9 @@ struct UiLayout {
     Rect notes_box;
     Rect notes_close_btn;
 
+    Rect filter_rect(std::size_t index) const;
+    Rect source_menu_item_rect(std::size_t index) const;
+
     Rect row_rect(std::size_t visible_idx) const {
         return Rect{
             list_area.x,

@@ -347,10 +347,26 @@ void ReleaseCacheStore::upsert(CachedReleaseEntry entry) {
 GitHubClient::GitHubClient(HttpClient& http) : http_(http) {}
 
 std::string GitHubClient::make_cache_key(const RepositoryEntry& entry) {
+    if (!entry.pinned_tag.empty()) return entry.repo + "|tag|" + entry.pinned_tag;
     return entry.repo + (entry.prerelease ? "|prerelease" : "|latest");
 }
 
 std::string GitHubClient::make_release_url(const RepositoryEntry& entry) {
+    if (!entry.pinned_tag.empty()) {
+        std::string encoded;
+        constexpr std::string_view hex = "0123456789ABCDEF";
+        for (const unsigned char ch : entry.pinned_tag) {
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.') {
+                encoded += static_cast<char>(ch);
+            } else {
+                encoded += '%';
+                encoded += hex[ch >> 4];
+                encoded += hex[ch & 15];
+            }
+        }
+        return "https://api.github.com/repos/" + entry.repo + "/releases/tags/" + encoded;
+    }
     if (entry.prerelease) {
         return "https://api.github.com/repos/" + entry.repo + "/releases?per_page=10";
     }
@@ -474,7 +490,7 @@ ReleaseFetchResult GitHubClient::fetch_release(const RepositoryEntry& entry,
 
     ReleaseMetadata parsed;
     std::string parse_err;
-    if (!parse_release_payload(resp.body, entry.prerelease, parsed, parse_err)) {
+    if (!parse_release_payload(resp.body, entry.prerelease && entry.pinned_tag.empty(), parsed, parse_err)) {
         result.status = ReleaseFetchStatus::Error;
         result.error = parse_err;
         return result;

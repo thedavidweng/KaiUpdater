@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "kaiupdater/update_planner.hpp"
@@ -28,6 +29,7 @@ struct InputSnapshot {
     bool y_held = false;
     bool l_held = false;
     bool r_held = false;
+    bool minus_held = false;
     bool plus_held = false;
     bool resolution_changed = false;
     bool network_resumed = false;
@@ -59,6 +61,8 @@ struct UiAppRow {
     std::string local_version;
     std::string remote_version;
     UpdateStatus status = UpdateStatus::NotChecked;
+    std::optional<CatalogAppStatus> catalog_status;
+    IdentificationLevel identification_level = IdentificationLevel::Unidentified;
     std::string status_detail;
     std::string release_notes;
     ReleaseFreshness freshness = ReleaseFreshness::Fresh;
@@ -66,12 +70,17 @@ struct UiAppRow {
     bool unauthorized_target = false;
     bool has_cryptographic_verification = false;
     bool from_cache = false;
+    bool installed = false;
     std::shared_ptr<const DecodedIcon> icon;
 };
+
+enum class InventoryFilter { All, Updates, UpToDate, Unidentified, Count };
+const char* inventory_filter_label(InventoryFilter filter);
 
 enum class ModalKind {
     None,
     ConfirmAction,
+    SourceMenu,
     ReleaseNotes,
     Progress,
     Error,
@@ -86,6 +95,11 @@ struct UpdaterView {
     std::string banner;
     std::string rate_limit_label;
     std::vector<UiAppRow> rows;
+    InventoryFilter active_filter = InventoryFilter::All;
+    std::size_t total_count = 0;
+    std::size_t update_count = 0;
+    std::vector<std::string> menu_items;
+    std::size_t menu_selected = 0;
     std::size_t selected = 0;
     std::size_t scroll_offset = 0;
     std::size_t visible_rows = 8;
@@ -118,6 +132,9 @@ struct WorkerEvent {
         InstallItemDone,
         BatchFinished,
         NetworkResetDone,
+        SourceChanged,
+        ReleaseNotesLoaded,
+        InventoryChanged,
     };
     Kind kind = Kind::InventoryLoaded;
     std::size_t index = 0;
@@ -143,10 +160,28 @@ public:
     virtual void start_load_inventory() = 0;
     virtual void start_check_all(bool force_refresh) = 0;
     virtual void start_install_indices(std::vector<std::size_t> indices) = 0;
+    virtual void start_batch_install(std::vector<std::size_t> indices) { start_install_indices(std::move(indices)); }
+    virtual void start_confirm_source(std::size_t, std::string) {}
+    virtual void start_bind_source(std::size_t, std::string) {}
+    virtual void start_restore_upstream(std::size_t) {}
+    virtual void start_add_app(std::string) {}
+    virtual void start_release_notes(std::size_t) {}
     virtual void request_network_reset() = 0;
     virtual void request_cancel() = 0;
     virtual void shutdown() = 0;
     virtual void poll_events(std::vector<WorkerEvent>& out_events) = 0;
+};
+
+struct SwkbdRequest {
+    std::string header_text;
+    std::string guide_text;
+    std::string initial_text;
+    std::size_t max_len = 256;
+};
+
+struct SwkbdResult {
+    bool submitted = false;
+    std::string text;
 };
 
 class PlatformServices {
@@ -177,6 +212,7 @@ public:
     virtual std::uint32_t viewport_height() const = 0;
 
     virtual InputSnapshot poll_frame() = 0;
+    virtual SwkbdResult prompt_software_keyboard(const SwkbdRequest&) { return {}; }
     virtual void render(const UpdaterView& view) = 0;
 };
 

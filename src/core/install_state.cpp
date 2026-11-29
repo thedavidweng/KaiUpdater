@@ -24,10 +24,17 @@ std::uint64_t get_u64(yyjson_val* obj, const char* key) {
     return (v && yyjson_is_uint(v)) ? yyjson_get_uint(v) : 0;
 }
 
+std::string target_key(std::string_view key) {
+    const auto separator = key.find('|');
+    if (separator != std::string_view::npos) key.remove_prefix(separator + 1);
+    return normalize_sdmc_relative_path(key).value_or("");
+}
+
 } // namespace
 
 bool InstallStateStore::load(const std::filesystem::path& path, std::string& out_error) {
     records_.clear();
+    needs_migration_ = false;
     const MetadataReconcileResult reconciled = reconcile_metadata_file(path);
     if (reconciled.presence == MetadataPresence::Unresolved) {
         out_error = reconciled.error.empty()
@@ -60,24 +67,42 @@ bool InstallStateStore::load(const std::filesystem::path& path, std::string& out
 
     yyjson_val* root = yyjson_doc_get_root(doc);
     yyjson_val* recs = yyjson_is_obj(root) ? yyjson_obj_get(root, "records") : nullptr;
-    if (!recs || !yyjson_is_obj(recs)) {
+    const auto schema = get_u64(root, "schema_version");
+    if ((schema != 1 && schema != 2) || !yyjson_is_obj(recs)) {
         yyjson_doc_free(doc);
-        out_error = "state.json missing 'records' object";
+        out_error = "Unsupported state.json schema or missing records";
         return false;
     }
 
+    needs_migration_ = schema == 1;
     yyjson_val* k = nullptr;
     yyjson_val* v = nullptr;
     yyjson_obj_iter iter = yyjson_obj_iter_with(recs);
     while ((k = yyjson_obj_iter_next(&iter))) {
         v = yyjson_obj_iter_get_val(k);
         if (!yyjson_is_obj(v)) {
-            continue;
+            yyjson_doc_free(doc);
+            out_error = "Invalid installation record in state.json";
+            return false;
         }
         InstallationRecord rec;
-        rec.repo_id = yyjson_get_str(k);
+        const std::string_view key(yyjson_get_str(k), yyjson_get_len(k));
+        rec.package_id = get_str(v, "package_id");
+        rec.github_repo_id = get_u64(v, "github_repo_id");
+        rec.nacp_version = get_str(v, "nacp_version");
         rec.repo = get_str(v, "repo");
         rec.target_path = get_str(v, "target_path");
+        if (rec.repo.empty() && key.find('|') != std::string_view::npos) {
+            rec.repo = key.substr(0, key.find('|'));
+        }
+        rec.canonical_target_rel = target_key(rec.target_path.empty() ? key : rec.target_path);
+        if (rec.canonical_target_rel.empty()) {
+            yyjson_doc_free(doc);
+            out_error = "Invalid target in state.json";
+            return false;
+        }
+        needs_migration_ |= key != rec.canonical_target_rel || rec.target_path != rec.canonical_target_rel ||
+                            get_str(v, "canonical_target_rel") != rec.canonical_target_rel;
         rec.release_id = get_u64(v, "release_id");
         rec.release_tag = get_str(v, "release_tag");
         rec.asset_id = get_u64(v, "asset_id");
@@ -94,8 +119,11 @@ bool InstallStateStore::load(const std::filesystem::path& path, std::string& out
                 }
             }
         }
-        if (!rec.repo_id.empty()) {
-            records_.insert_or_assign(rec.repo_id, std::move(rec));
+        const auto previous = records_.find(rec.canonical_target_rel);
+        if (previous == records_.end() || rec.installed_at > previous->second.installed_at ||
+            (rec.installed_at == previous->second.installed_at &&
+             previous->second.installed_sha256.empty() && !rec.installed_sha256.empty())) {
+            upsert(std::move(rec));
         }
     }
 
@@ -133,7 +161,7 @@ bool InstallStateStore::save(const std::filesystem::path& path, std::string& out
     }
     yyjson_mut_val* root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
-    yyjson_mut_obj_add_int(doc, root, "schema_version", 1);
+    yyjson_mut_obj_add_int(doc, root, "schema_version", 2);
     yyjson_mut_val* recs = yyjson_mut_obj_add_obj(doc, root, "records");
 
     for (const auto& [id, rec] : records_) {
@@ -141,6 +169,10 @@ bool InstallStateStore::save(const std::filesystem::path& path, std::string& out
         yyjson_mut_obj_add(recs, yyjson_mut_strcpy(doc, id.c_str()), obj);
         yyjson_mut_obj_add_strcpy(doc, obj, "repo", rec.repo.c_str());
         yyjson_mut_obj_add_strcpy(doc, obj, "target_path", rec.target_path.c_str());
+        yyjson_mut_obj_add_strcpy(doc, obj, "canonical_target_rel", id.c_str());
+        yyjson_mut_obj_add_strcpy(doc, obj, "package_id", rec.package_id.c_str());
+        yyjson_mut_obj_add_uint(doc, obj, "github_repo_id", rec.github_repo_id);
+        yyjson_mut_obj_add_strcpy(doc, obj, "nacp_version", rec.nacp_version.c_str());
         yyjson_mut_obj_add_uint(doc, obj, "release_id", rec.release_id);
         yyjson_mut_obj_add_strcpy(doc, obj, "release_tag", rec.release_tag.c_str());
         yyjson_mut_obj_add_uint(doc, obj, "asset_id", rec.asset_id);
@@ -165,8 +197,8 @@ bool InstallStateStore::save(const std::filesystem::path& path, std::string& out
     return ok;
 }
 
-std::optional<InstallationRecord> InstallStateStore::find(const std::string& repo_id) const {
-    const auto it = records_.find(repo_id);
+std::optional<InstallationRecord> InstallStateStore::find(const std::string& canonical_target_rel) const {
+    const auto it = records_.find(target_key(canonical_target_rel));
     if (it == records_.end()) {
         return std::nullopt;
     }
@@ -174,12 +206,16 @@ std::optional<InstallationRecord> InstallStateStore::find(const std::string& rep
 }
 
 void InstallStateStore::upsert(InstallationRecord record) {
-    const std::string id = record.repo_id;
+    const std::string id = target_key(record.canonical_target_rel.empty() ? record.target_path :
+                                     record.canonical_target_rel);
+    if (id.empty()) return;
+    record.canonical_target_rel = id;
+    record.target_path = id;
     records_.insert_or_assign(id, std::move(record));
 }
 
-void InstallStateStore::remove(const std::string& repo_id) {
-    records_.erase(repo_id);
+void InstallStateStore::remove(const std::string& canonical_target_rel) {
+    records_.erase(target_key(canonical_target_rel));
 }
 
 void InstallStateStore::merge_missing_from(const InstallStateStore& other) {
@@ -207,12 +243,12 @@ std::vector<LocalInventoryItem> inspect_local_inventory(
         std::error_code ec;
         item.installed = std::filesystem::is_regular_file(local_path, ec);
 
-        const auto stored = state.find(entry.id);
+        const auto stored = state.find(entry.canonical_target_rel);
         if (!item.installed) {
             if (stored.has_value()) {
                 item.state_invalidated_externally = true;
                 if (persist_invalidations) {
-                    state.remove(entry.id);
+                    state.remove(entry.canonical_target_rel);
                 }
             }
             out.push_back(std::move(item));
@@ -232,14 +268,12 @@ std::vector<LocalInventoryItem> inspect_local_inventory(
             } else {
                 item.state_invalidated_externally = true;
                 if (persist_invalidations) {
-                    state.remove(entry.id);
+                    state.remove(entry.canonical_target_rel);
                 }
             }
         }
 
-        if (item.state_valid && item.record.has_value() && !item.record->release_tag.empty()) {
-            item.effective_local_version = item.record->release_tag;
-        } else if (item.nro.valid_nacp && !item.nro.display_version.empty()) {
+        if (item.nro.valid_nacp) {
             item.effective_local_version = item.nro.display_version;
         }
 

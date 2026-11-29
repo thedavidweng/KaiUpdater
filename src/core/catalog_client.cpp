@@ -115,32 +115,6 @@ bool normalized_path(std::string_view path, std::size_t max_segment_length) {
     }
 }
 
-bool eligible_component(std::string_view path) {
-    const auto lower = lower_ascii(path);
-    const std::string_view filename = std::string_view(lower).substr(lower.rfind('/') + 1);
-    for (std::string_view token : {"hbmenu.nro", "hbloader", "bootstrap.bin", "payload.bin", "ftpd-plugin"}) {
-        if (filename.find(token) != std::string_view::npos) return false;
-    }
-    for (std::string_view suffix : {"-plugin", ".nso", ".kip", ".ovl", ".so", ".a"}) {
-        if (filename.ends_with(suffix)) return false;
-    }
-    const std::string rooted = "/" + lower;
-    for (std::string_view directory : {"/kaihen/lib/", "/kaihen/plugins/", "/atmosphere/contents/"}) {
-        if (rooted.find(directory) != std::string::npos) return false;
-    }
-    return true;
-}
-
-bool eligible_repo(std::string_view slug) {
-    const auto lower = lower_ascii(slug);
-    return is_valid_github_repo(slug) && std::ranges::all_of(slug, [](char ch) {
-               return ascii_alnum(ch) || ch == '.' || ch == '_' || ch == '-' || ch == '/';
-           }) &&
-           lower != "ouncebrew/kaihen" && lower != "ouncebrew/ounce-hbmenu" &&
-           lower != "ouncebrew/ounce-hbloader" && lower != "thedavidweng/kaiupdater" &&
-           eligible_component(slug);
-}
-
 bool valid_asset_url(std::string_view url) {
     if (!url.starts_with("https://") || url.find_first_of("\\# ") != std::string_view::npos ||
         std::ranges::any_of(url, control_char)) {
@@ -242,7 +216,7 @@ bool parse_asset(const CatalogFields& fields, CatalogAsset& asset) {
         return false;
     }
     if (asset.name == "." || asset.name == ".." || asset.name.find_first_of("/\\:") != std::string::npos ||
-        std::ranges::any_of(asset.name, control_char) || !eligible_component(asset.name)) {
+        std::ranges::any_of(asset.name, control_char) || !is_eligible_component(asset.name)) {
         return fields.reject("name", "expected an eligible release filename");
     }
     if (!valid_asset_url(asset.download_url)) {
@@ -289,7 +263,7 @@ bool parse_package(yyjson_val* object, const std::string& path,
         })) {
         return fields.reject("package_id", "expected a lowercase package identifier");
     }
-    if (!eligible_repo(package.repo_slug)) return fields.reject("repo_slug", "expected an eligible GitHub repository");
+    if (!is_eligible_repo(package.repo_slug)) return fields.reject("repo_slug", "expected an eligible GitHub repository");
     if (lower_ascii(package.canonical_repo_url) != std::string(kGitHubPrefix) + lower_ascii(package.repo_slug)) {
         return fields.reject("canonical_repo_url", "URL must match repo_slug");
     }
@@ -304,7 +278,7 @@ bool parse_package(yyjson_val* object, const std::string& path,
     const auto& target = package.default_target_rel;
     if (!target.starts_with("switch/") || !target.ends_with(".nro") ||
         std::ranges::count(target, '/') > 2 || !normalized_path(target, std::string_view::npos) ||
-        !is_authorized_v1_nro_target(target) || !eligible_component(target)) {
+        !is_authorized_v1_nro_target(target) || !is_eligible_component(target)) {
         return fields.reject("default_target_rel", "expected an authorized switch NRO destination");
     }
     if (auto* aliases = fields.get("identity_aliases")) {
@@ -342,7 +316,7 @@ bool parse_package(yyjson_val* object, const std::string& path,
         return false;
     }
     return (member.member_path.ends_with(".nro") && normalized_path(member.member_path, 128) &&
-            eligible_component(member.member_path)) ||
+            is_eligible_component(member.member_path)) ||
            zip_fields.reject("member_path", "expected an eligible archive-relative NRO path");
 }
 
@@ -595,7 +569,7 @@ bool CatalogClient::load_best_available_snapshot() {
     return snapshot_.has_value();
 }
 
-CatalogRefreshResult CatalogClient::refresh_catalog() {
+CatalogRefreshResult CatalogClient::refresh_catalog(const std::atomic<bool>* cancel_flag) {
     if (!snapshot_) load_best_available_snapshot();
 
     HttpRequest request;
@@ -603,7 +577,7 @@ CatalogRefreshResult CatalogClient::refresh_catalog() {
     request.max_bytes = kMaxCatalogBytes;
     if (!etag_.empty()) request.headers.push_back({"If-None-Match", etag_});
 
-    auto response = http_.get(request);
+    auto response = http_.get(request, cancel_flag);
     clock_sync_.reset();
     if (response.cancelled || !response.error.empty() || response.status_code == 0) {
         return {CatalogRefreshStatus::NetworkError,

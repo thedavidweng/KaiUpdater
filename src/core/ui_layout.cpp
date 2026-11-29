@@ -2,10 +2,27 @@
 
 #include <algorithm>
 
+#include "kaiupdater/platform_services.hpp"
+
 namespace kaiupdater {
 
 int scale_px(int px, std::uint32_t viewport_height) {
     return std::max(1, static_cast<int>((static_cast<long long>(px) * viewport_height) / 1080LL));
+}
+
+Rect UiLayout::filter_rect(std::size_t index) const {
+    const auto count = static_cast<int>(InventoryFilter::Count);
+    const auto i = static_cast<int>(index);
+    const int left = section_header.w * i / count;
+    return {section_header.x + left, section_header.y,
+            section_header.w * (i + 1) / count - left, section_header.h};
+}
+
+Rect UiLayout::source_menu_item_rect(std::size_t index) const {
+    const int top = modal_box.h / 5;
+    const int row = (modal_close_btn.y - modal_box.y - top) / 4;
+    return {modal_box.x + row / 2, modal_box.y + top + row * static_cast<int>(index),
+            modal_box.w - row, row};
 }
 
 UiLayout compute_ui_layout(std::uint32_t width, std::uint32_t height) {

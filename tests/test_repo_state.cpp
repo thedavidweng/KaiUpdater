@@ -146,7 +146,6 @@ void test_state_invalidation() {
 
     kaiupdater::InstallStateStore store;
     kaiupdater::InstallationRecord rec;
-    rec.repo_id = entry.id;
     rec.repo = entry.repo;
     rec.target_path = entry.canonical_target_rel;
     rec.release_id = 42;
@@ -165,7 +164,7 @@ void test_state_invalidation() {
     auto inv1 = kaiupdater::inspect_local_inventory({entry}, reloaded, sdmc, true);
     assert(inv1.size() == 1);
     assert(inv1[0].installed && inv1[0].state_valid && !inv1[0].state_invalidated_externally);
-    assert(inv1[0].effective_local_version == "v0.2.0-ns2");
+    assert(inv1[0].effective_local_version == "0.2.0");
 
     // External modification: overwrite NRO with version 0.2.5 outside KaiUpdater
     write_test_nro(nro_path, "0.2.5");
@@ -193,7 +192,7 @@ void test_update_resolution_edge_cases() {
     local.disk_sha256 = std::string(64, 'a');
     local.effective_local_version = "v1.0.0";
     local.record = kaiupdater::InstallationRecord{
-        entry.id, entry.repo, entry.canonical_target_rel, 10, "v1.0.0", 200, "Edge-v1.0.nro",
+        entry.repo, entry.canonical_target_rel, 10, "v1.0.0", 200, "Edge-v1.0.nro",
         {entry.canonical_target_rel}, std::string(64, 'a'), 100};
 
     kaiupdater::ReleaseFetchResult fetch;
@@ -227,7 +226,7 @@ void test_update_resolution_edge_cases() {
     assert(!st_unverified.has_cryptographic_verification);
     assert(st_unverified.status_detail.find("UNVERIFIED") != std::string::npos);
 
-    // 4. Verified update IS eligible for batch, unverified + AssetChanged + Unauthorized are excluded
+    // 4. A verified custom release still uses a best-effort GitHub tag hint
     rel.assets[0].sha256_digest = std::string(64, 'c');
     fetch.release = rel;
     const auto st_verified = kaiupdater::resolve_app_status(local, fetch);
@@ -243,7 +242,7 @@ void test_update_resolution_edge_cases() {
     std::vector<kaiupdater::ManagedAppStatus> batch_inputs = {
         st_changed, st_missing_sums, st_unverified, st_unauth, st_verified};
     const auto batch = kaiupdater::select_batch_update_indices(batch_inputs);
-    assert(batch.size() == 1 && batch[0] == 4);
+    assert(batch.empty());
 
     // Stale cache and rate-limit fallbacks are not fresh enough for unattended batch.
     auto stale_cache = st_verified;
@@ -254,8 +253,7 @@ void test_update_resolution_edge_cases() {
     validated.freshness = kaiupdater::ReleaseFreshness::ValidatedNotModified;
     const auto fresh_batch = kaiupdater::select_batch_update_indices(
         std::vector<kaiupdater::ManagedAppStatus>{stale_cache, stale_limit, validated, st_verified});
-    assert(fresh_batch.size() == 2);
-    assert(fresh_batch[0] == 2 && fresh_batch[1] == 3);
+    assert(fresh_batch.empty());
 }
 
 } // namespace

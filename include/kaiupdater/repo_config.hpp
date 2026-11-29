@@ -15,7 +15,7 @@ enum class PackageType {
 };
 
 struct RepositoryEntry {
-    std::string id; // Canonical key: "<repo>|<canonical_target>"
+    std::string id; // Canonical SD-relative target key
     std::string name;
     std::string repo;         // "owner/repo"
     std::string asset;        // exact filename or glob (*, ?)
@@ -26,6 +26,9 @@ struct RepositoryEntry {
     bool prerelease = false;
     std::string sha256_asset; // optional checksum manifest asset name (e.g. "SHA256SUMS")
 
+    std::string pinned_tag;
+    std::string package_id;
+    std::uint64_t github_repo_id = 0;
     std::string canonical_target_rel; // SD-relative normalized path (e.g. "switch/App/App.nro")
 };
 
@@ -37,6 +40,15 @@ struct AppConfig {
 
 /// Validates "owner/repo" format strictly.
 bool is_valid_github_repo(std::string_view repo);
+bool is_eligible_repo(std::string_view repo);
+bool is_eligible_component(std::string_view path);
+
+struct GitHubSource {
+    std::string repo_slug;
+    std::string pinned_tag;
+};
+bool is_valid_release_tag(std::string_view tag);
+std::optional<GitHubSource> parse_github_source(std::string_view input);
 
 /// Normalizes a configured path ("sdmc:/switch/App/App.nro" or "/switch/App/App.nro")
 /// into a clean relative path ("switch/App/App.nro"). Rejects non-sdmc schemes,
@@ -46,6 +58,9 @@ std::optional<std::string> normalize_sdmc_relative_path(std::string_view raw_pat
 /// Maps a canonical SD-relative path to a filesystem path under `sdmc_root`.
 std::filesystem::path resolve_sdmc_path(std::string_view canonical_rel,
                                         const std::filesystem::path& sdmc_root);
+
+/// Rejects symbolic links between the SD root and a destination within it.
+bool has_safe_sdmc_path(const std::filesystem::path& path, const std::filesystem::path& root);
 
 /// Returns true if `raw_or_rel_path` targets a Protected Path (kaihen, atmosphere,
 /// bootloader, hbmenu.nro, system schemes, or self_nro_rel_path).

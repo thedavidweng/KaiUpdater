@@ -44,9 +44,11 @@ struct TransactionJournal {
     std::uint32_t schema_version = 2;
     std::string tx_id;
     JournalPhase phase = JournalPhase::Prepared;
-    std::string repo_id;
+    std::string package_id;
+    std::uint64_t github_repo_id = 0;
+    std::string nacp_version;
     std::string repo;
-    std::string target_rel;
+    std::string canonical_target_rel;
     std::string staged_rel;
     std::string backup_rel;
     bool original_existed = false;

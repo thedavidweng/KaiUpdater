@@ -37,6 +37,8 @@ public:
     void set_theme(bool dark);
 
     bool step(const InputSnapshot& input, bool& out_exit_requested);
+    std::optional<SwkbdRequest> take_keyboard_request();
+    void on_keyboard_submitted(const SwkbdResult& result);
     const UpdaterView& view() const { return view_; }
 
 private:
@@ -44,6 +46,7 @@ private:
         None,
         SingleInstall,
         BatchInstall,
+        ConfirmSource,
     };
 
     struct NavRepeater {
@@ -67,6 +70,12 @@ private:
 
     bool handle_worker_events();
     void apply_app_update(std::size_t idx, const ManagedAppStatus& st);
+    void refresh_rows();
+    void set_filter(InventoryFilter filter);
+    void open_sources_menu();
+    void select_menu_item();
+    void show_source_candidate();
+    void close_modal();
     void open_primary_action();
     void open_batch_confirm();
     void open_notes_modal();
@@ -76,6 +85,12 @@ private:
     WorkerBackend& worker_;
     UpdaterView view_;
     std::vector<ManagedAppStatus> raw_apps_;
+    std::vector<std::shared_ptr<const DecodedIcon>> icons_;
+    std::vector<std::size_t> row_indices_;
+    std::optional<SwkbdRequest> keyboard_request_;
+    std::optional<std::size_t> keyboard_bind_index_;
+    std::size_t candidate_index_ = 0;
+    std::optional<std::size_t> notes_index_;
 
     bool suppress_until_release_ = false;
     bool prev_a_ = false;
@@ -86,6 +101,7 @@ private:
     bool prev_r_ = false;
     bool prev_left_ = false;
     bool prev_right_ = false;
+    bool prev_minus_ = false;
     bool prev_plus_ = false;
     bool prev_touch_ = false;
     std::int32_t touch_start_x_ = 0;

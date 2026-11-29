@@ -20,6 +20,8 @@ public:
     bool reset_called = false;
     bool cancel_called = false;
     bool shutdown_called = false;
+    std::size_t source_index = 0;
+    std::string confirmed_package;
     std::vector<std::size_t> installed_indices;
     std::vector<kaiupdater::WorkerEvent> queued;
 
@@ -27,6 +29,10 @@ public:
     void start_check_all(bool) override { check_called = true; }
     void start_install_indices(std::vector<std::size_t> indices) override {
         installed_indices = std::move(indices);
+    }
+    void start_confirm_source(std::size_t index, std::string package_id) override {
+        source_index = index;
+        confirmed_package = std::move(package_id);
     }
     void request_network_reset() override { reset_called = true; }
     void request_cancel() override { cancel_called = true; }
@@ -104,7 +110,7 @@ void test_controller_flow() {
     assert(ctrl.view().busy);
 
     worker.queued.push_back(kaiupdater::WorkerEvent{
-        kaiupdater::WorkerEvent::Kind::CheckFinished, 0, 2, 0, 0, true, false, "Checked 2 apps", "59/60", {}, {}, {}, 0, 0});
+        kaiupdater::WorkerEvent::Kind::CheckFinished, 0, 2, 0, 0, true, false, "Checked 2 apps", "59/60", inv.apps, {}, {}, 0, 0});
     assert(ctrl.step(kaiupdater::InputSnapshot{}, exit_req));
     assert(!ctrl.view().busy);
 
@@ -129,7 +135,7 @@ void test_controller_flow() {
     (void)ctrl.step(press_b, exit_req);
     assert(worker.cancel_called);
 
-    // Finish batch and toggle ReleaseNotes via L
+    // Finish batch and cycle to Unidentified via L
     worker.queued.push_back(kaiupdater::WorkerEvent{
         kaiupdater::WorkerEvent::Kind::BatchFinished, 0, 0, 0, 0, false, true, "Cancelled", "", {}, {}, {}, 0, 0});
     (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
@@ -138,7 +144,8 @@ void test_controller_flow() {
     kaiupdater::InputSnapshot press_l;
     press_l.l_held = true;
     assert(ctrl.step(press_l, exit_req));
-    assert(ctrl.view().modal == kaiupdater::ModalKind::ReleaseNotes);
+    assert(ctrl.view().active_filter == kaiupdater::InventoryFilter::Unidentified);
+    assert(ctrl.view().modal == kaiupdater::ModalKind::None);
 
     // Press Plus to exit
     kaiupdater::InputSnapshot press_plus;
@@ -306,6 +313,7 @@ void test_async_worker_end_to_end() {
     (void)ctrl.step(pa, exit_req);
     assert(ctrl.view().modal == kaiupdater::ModalKind::ConfirmAction);
     (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
+    (void)ctrl.step(kaiupdater::InputSnapshot{.right_held = true}, exit_req);
     (void)ctrl.step(pa, exit_req);
     for (int i = 0; i < 100 && ctrl.view().busy; ++i) {
         (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
@@ -313,7 +321,7 @@ void test_async_worker_end_to_end() {
     }
     assert(!ctrl.view().busy);
     assert(ctrl.view().rows[0].status == kaiupdater::UpdateStatus::UpToDate);
-    assert(ctrl.view().rows[0].local_version == "v0.2.0");
+    assert(ctrl.view().rows[0].local_version == "0.2.0");
 
     std::filesystem::remove_all(tmp);
 }
@@ -337,19 +345,95 @@ void test_ui_layout_geometry() {
     }
 }
 
+void test_filters_fork_confirmation_and_reinstall() {
+    using namespace kaiupdater;
+    MockWorker worker;
+    UpdaterController ctrl(worker);
+    WorkerEvent inv;
+    inv.ok = true;
+    auto up_to_date = make_item("Current", "2.0", "2.0", UpdateStatus::UpToDate);
+    up_to_date.binding.emplace().confirmed = true;
+    auto different = make_item("Replaced", "1.0", "1.0", UpdateStatus::AssetChanged);
+    different.catalog_status = CatalogAppStatus::DifferentBuildReplacedAsset;
+    different.binding.emplace().confirmed = true;
+    auto update = make_item("Updates", "1.0", "2.0", UpdateStatus::UpdateAvailable);
+    update.binding.emplace().confirmed = true;
+    auto unknown = make_item("Starship", "1.0", "", UpdateStatus::NotChecked);
+    unknown.catalog_status = CatalogAppStatus::SourceConfirmationRequired;
+    CatalogCandidate first;
+    first.package_id = "first-port";
+    first.repo_slug = "team/first-port";
+    first.canonical_repo_url = "https://github.com/team/first-port";
+    CatalogCandidate second = first;
+    second.package_id = "second-port";
+    second.repo_slug = "fork/second-port";
+    second.canonical_repo_url = "https://github.com/fork/second-port";
+    second.channel = CatalogChannel::Prerelease;
+    unknown.catalog_candidates = {first, second};
+    inv.apps = {up_to_date, different, update, unknown};
+    worker.queued.push_back(inv);
+    bool exit_requested = false;
+    const auto press = [&](InputSnapshot input) {
+        ctrl.step(input, exit_requested);
+        ctrl.step({}, exit_requested);
+    };
+    press({});
+    assert(ctrl.view().rows.size() == 4 && ctrl.view().total_count == 4 && ctrl.view().update_count == 1);
+    press({.r_held = true});
+    assert(ctrl.view().active_filter == InventoryFilter::Updates && ctrl.view().rows.size() == 1);
+    assert(ctrl.view().rows.front().name == "Updates");
+    press({.r_held = true});
+    assert(ctrl.view().active_filter == InventoryFilter::UpToDate && ctrl.view().rows.front().name == "Current");
+    press({.r_held = true});
+    assert(ctrl.view().active_filter == InventoryFilter::Unidentified && ctrl.view().rows.front().name == "Starship");
+
+    press({.y_held = true});
+    assert(ctrl.view().modal == ModalKind::ConfirmAction);
+    assert(ctrl.view().modal_body.find("1 eligible") != std::string::npos);
+    assert(ctrl.view().modal_body.find("Replaced: Different build / replaced asset") != std::string::npos);
+    assert(ctrl.view().modal_body.find("Starship: Source confirmation required") != std::string::npos);
+    press({.b_held = true});
+
+    press({.a_held = true});
+    assert(ctrl.view().modal_confirm_label == "Confirm Source");
+    assert(ctrl.view().modal_body.find("Starship (1.0)") != std::string::npos);
+    assert(ctrl.view().modal_body.find(first.canonical_repo_url) != std::string::npos);
+    assert(ctrl.view().modal_body.find(second.repo_slug) != std::string::npos);
+    press({.down_held = true});
+    assert(ctrl.view().modal_body.find(second.canonical_repo_url) != std::string::npos);
+    assert(ctrl.view().modal_body.find("Channel: Prerelease") != std::string::npos);
+    press({.a_held = true});
+    assert(worker.source_index == 3 && worker.confirmed_package == second.package_id && worker.installed_indices.empty());
+
+    inv.kind = WorkerEvent::Kind::SourceChanged;
+    inv.apps[3].binding.emplace().confirmed = true;
+    worker.queued.push_back(inv);
+    press({});
+    const auto all = compute_ui_layout(1920, 1080).filter_rect(0);
+    press({.touch = {true, all.x + all.w / 2, all.y + all.h / 2}});
+    assert(ctrl.view().active_filter == InventoryFilter::All);
+    press({.down_held = true});
+    press({.a_held = true});
+    assert(ctrl.view().modal == ModalKind::ConfirmAction);
+    assert(ctrl.view().modal_confirm_label == "Reinstall Latest" && !ctrl.view().modal_focus_confirm);
+    press({.right_held = true});
+    press({.a_held = true});
+    assert(worker.installed_indices == std::vector<std::size_t>{1});
+}
+
 void test_release_notes_touch_close() {
     MockWorker worker;
     kaiupdater::UpdaterController ctrl(worker);
     kaiupdater::WorkerEvent inv;
     inv.kind = kaiupdater::WorkerEvent::Kind::InventoryLoaded;
     inv.ok = true;
-    inv.apps = {make_item("AppA", "0.1.0", "v0.2.0", kaiupdater::UpdateStatus::UpdateAvailable)};
+    inv.apps = {make_item("AppA", "0.2.0", "v0.2.0", kaiupdater::UpdateStatus::UpToDate)};
     worker.queued.push_back(inv);
     bool exit_req = false;
     (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
 
     kaiupdater::InputSnapshot r;
-    r.r_held = true;
+    r.a_held = true;
     (void)ctrl.step(r, exit_req);
     (void)ctrl.step(kaiupdater::InputSnapshot{}, exit_req);
     assert(ctrl.view().modal == kaiupdater::ModalKind::ReleaseNotes);
@@ -370,5 +454,6 @@ int main() {
     test_async_worker_end_to_end();
     test_ui_layout_geometry();
     test_release_notes_touch_close();
+    test_filters_fork_confirmation_and_reinstall();
     return 0;
 }

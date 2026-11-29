@@ -36,7 +36,7 @@ bool is_valid_repo_segment(std::string_view seg) {
     }
     for (const char ch : seg) {
         const unsigned char u = static_cast<unsigned char>(ch);
-        if (!(std::isalnum(u) || ch == '-' || ch == '_' || ch == '.')) {
+        if (!((u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || ch == '-' || ch == '_' || ch == '.')) {
             return false;
         }
     }
@@ -54,6 +54,60 @@ bool is_valid_github_repo(std::string_view repo) {
            is_valid_repo_segment(repo.substr(slash + 1));
 }
 
+bool is_eligible_component(std::string_view path) {
+    const auto lower = to_lower_ascii(path);
+    const std::string_view filename = std::string_view(lower).substr(lower.rfind('/') + 1);
+    for (std::string_view token : {"hbmenu.nro", "hbloader", "bootstrap.bin", "payload.bin", "ftpd-plugin"}) {
+        if (filename.find(token) != std::string_view::npos) return false;
+    }
+    const auto dot = filename.rfind('.');
+    if (filename.substr(0, dot).ends_with("-plugin")) return false;
+    for (std::string_view suffix : {"-plugin", ".nso", ".kip", ".ovl", ".so", ".a"}) {
+        if (filename.ends_with(suffix)) return false;
+    }
+    const std::string rooted = "/" + lower;
+    for (std::string_view directory : {"/kaihen/lib/", "/kaihen/plugins/", "/atmosphere/contents/"}) {
+        if (rooted.find(directory) != std::string::npos) return false;
+    }
+    return true;
+}
+
+bool is_eligible_repo(std::string_view slug) {
+    const auto lower = to_lower_ascii(slug);
+    return is_valid_github_repo(slug) &&
+           lower != "ouncebrew/kaihen" && lower != "ouncebrew/ounce-hbmenu" &&
+           lower != "ouncebrew/ounce-hbloader" && lower != "thedavidweng/kaiupdater" &&
+           is_eligible_component(slug);
+}
+
+bool is_valid_release_tag(std::string_view tag) {
+    return !tag.empty() && tag.size() <= 256 && tag != "." && tag != ".." &&
+           std::ranges::all_of(tag, [](unsigned char ch) {
+               return ch > 32 && ch < 127 && ch != '\\' && ch != '?' && ch != '#' && ch != '%';
+           });
+}
+
+std::optional<GitHubSource> parse_github_source(std::string_view input) {
+    while (!input.empty() && std::isspace(static_cast<unsigned char>(input.front()))) input.remove_prefix(1);
+    while (!input.empty() && std::isspace(static_cast<unsigned char>(input.back()))) input.remove_suffix(1);
+    constexpr std::string_view github = "https://github.com/";
+    constexpr std::string_view release = "/releases/tag/";
+    GitHubSource source;
+    if (input.starts_with(github)) {
+        input.remove_prefix(github.size());
+        if (const auto pos = input.find(release); pos != std::string_view::npos) {
+            source.pinned_tag = input.substr(pos + release.size());
+            if (!is_valid_release_tag(source.pinned_tag)) return std::nullopt;
+            input = input.substr(0, pos);
+        } else if (input.ends_with('/')) {
+            input.remove_suffix(1);
+        }
+    }
+    if (!is_valid_github_repo(input)) return std::nullopt;
+    source.repo_slug = to_lower_ascii(input);
+    return source;
+}
+
 std::optional<std::string> normalize_sdmc_relative_path(std::string_view raw_path) {
     while (!raw_path.empty() && std::isspace(static_cast<unsigned char>(raw_path.front()))) {
         raw_path.remove_prefix(1);
@@ -65,7 +119,7 @@ std::optional<std::string> normalize_sdmc_relative_path(std::string_view raw_pat
         return std::nullopt;
     }
     if (raw_path.find('\\') != std::string_view::npos ||
-        raw_path.find('\0') != std::string_view::npos) {
+        std::ranges::any_of(raw_path, [](unsigned char ch) { return ch < 32 || ch == 127 || ch == '|'; })) {
         return std::nullopt;
     }
 
@@ -135,6 +189,17 @@ std::filesystem::path resolve_sdmc_path(std::string_view canonical_rel,
     return out;
 }
 
+bool has_safe_sdmc_path(const std::filesystem::path& path, const std::filesystem::path& root) {
+    const auto boundary = root.has_filename() ? root : root.parent_path();
+    for (auto node = path; node != boundary; node = node.parent_path()) {
+        if (node.empty() || node == node.parent_path()) return false;
+        std::error_code ec;
+        if (std::filesystem::is_symlink(std::filesystem::symlink_status(node, ec)) ||
+            (ec && ec != std::errc::no_such_file_or_directory)) return false;
+    }
+    return true;
+}
+
 bool is_protected_path(std::string_view raw_or_rel_path, std::string_view self_nro_rel_path) {
     const auto rel_opt = normalize_sdmc_relative_path(raw_or_rel_path);
     if (!rel_opt.has_value()) {
@@ -151,6 +216,8 @@ bool is_protected_path(std::string_view raw_or_rel_path, std::string_view self_n
         "bootloader",
         "hbmenu.nro",
         "switch/hbmenu.nro",
+        "switch/kaihen",
+        "switch/tmp",
         "config/kaiupdater",
     };
     for (const auto p : kProtectedPrefixes) {
@@ -267,7 +334,7 @@ bool parse_repos_json(std::string_view json,
             return false;
         }
 
-        entry.id = entry.repo + "|" + entry.canonical_target_rel;
+        entry.id = entry.canonical_target_rel;
         const std::string target_key = to_lower_ascii(entry.canonical_target_rel);
         if (!seen_targets.insert(target_key).second) {
             yyjson_doc_free(doc);

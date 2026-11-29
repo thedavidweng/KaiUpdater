@@ -39,7 +39,11 @@ AssetMatchResult match_release_assets(const RepositoryEntry& entry,
             res.checksum_asset = a;
             continue;
         }
-        if (glob_match(entry.asset, a.name)) {
+        const auto ext = std::string_view(a.name).substr(a.name.size() < 4 ? 0 : a.name.size() - 4);
+        const bool nro_extension = ext.size() == 4 && ext[0] == '.' &&
+            (ext[1] == 'n' || ext[1] == 'N') && (ext[2] == 'r' || ext[2] == 'R') &&
+            (ext[3] == 'o' || ext[3] == 'O');
+        if (entry.asset == "*.nro" ? nro_extension : glob_match(entry.asset, a.name)) {
             res.candidate_names.push_back(a.name);
             matches.push_back(a);
         }

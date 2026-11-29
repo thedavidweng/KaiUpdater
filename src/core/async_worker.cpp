@@ -1,35 +1,35 @@
 #include "kaiupdater/async_worker.hpp"
 
+#include <algorithm>
 #include <ctime>
 #include <utility>
 
-#include "kaiupdater/nro_parser.hpp"
-#include "kaiupdater/repo_config.hpp"
-
 namespace kaiupdater {
-
 namespace {
 
 std::string format_rate_limit(const RateLimitInfo& rl) {
-    if (rl.limit <= 0 || rl.remaining < 0) {
-        return {};
-    }
+    if (rl.limit <= 0 || rl.remaining < 0) return {};
     return std::to_string(rl.remaining) + " / " + std::to_string(rl.limit) + " left";
+}
+
+bool catalog_matches_repo(const CatalogPackageRecord& pkg, std::string_view repo) {
+    const auto source = parse_github_source(pkg.repo_slug);
+    return source && source->repo_slug == repo;
+}
+
+bool custom_target_eligible(const RepositoryEntry& entry, std::string_view self) {
+    return is_eligible_repo(entry.repo) && is_eligible_component(entry.canonical_target_rel) &&
+           is_authorized_v1_nro_target(entry.canonical_target_rel, self);
 }
 
 } // namespace
 
-AsyncWorker::AsyncWorker(HttpClient& http,
-                         std::filesystem::path sdmc_root,
-                         IconDecoderFn icon_decoder,
-                         std::string self_nro_rel_path,
+AsyncWorker::AsyncWorker(HttpClient& http, std::filesystem::path sdmc_root,
+                         IconDecoderFn icon_decoder, std::string self_nro_rel_path,
                          std::function<std::uint64_t()> clock_fn)
-    : http_(http),
-      sdmc_root_(std::move(sdmc_root)),
-      icon_decoder_(std::move(icon_decoder)),
-      self_nro_rel_path_(std::move(self_nro_rel_path)),
-      clock_fn_(std::move(clock_fn)),
-      thread_(&AsyncWorker::thread_loop, this) {}
+    : http_(http), sdmc_root_(std::move(sdmc_root)), icon_decoder_(std::move(icon_decoder)),
+      self_nro_rel_path_(std::move(self_nro_rel_path)), clock_fn_(std::move(clock_fn)),
+      catalog_(http, config_path("")), thread_(&AsyncWorker::thread_loop, this) {}
 
 AsyncWorker::~AsyncWorker() {
     shutdown();
@@ -38,448 +38,610 @@ AsyncWorker::~AsyncWorker() {
 void AsyncWorker::shutdown() {
     std::thread to_join;
     {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (shutdown_called_) {
-            return;
-        }
+        std::lock_guard lock(mutex_);
+        if (shutdown_called_) return;
         shutdown_called_ = true;
         stop_ = true;
-        cancel_requested_.store(true, std::memory_order_relaxed);
+        request_cancel();
         to_join = std::move(thread_);
     }
     cv_.notify_all();
-    if (to_join.joinable()) {
-        to_join.join();
-    }
+    if (to_join.joinable()) to_join.join();
 }
 
-void AsyncWorker::start_load_inventory() {
+void AsyncWorker::enqueue(Task task) {
     {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::lock_guard lock(mutex_);
         if (stop_) return;
-        tasks_.push({Task::Kind::LoadInventory, false, {}});
+        if (task.kind != Task::Kind::ResetNetwork) cancel_requested_.store(false, std::memory_order_relaxed);
+        tasks_.push(std::move(task));
     }
     cv_.notify_one();
 }
 
-void AsyncWorker::start_check_all(bool force_refresh) {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (stop_) return;
-        cancel_requested_.store(false, std::memory_order_relaxed);
-        tasks_.push({Task::Kind::CheckAll, force_refresh, {}});
-    }
-    cv_.notify_one();
-}
-
+void AsyncWorker::start_load_inventory() { enqueue({.kind = Task::Kind::LoadInventory}); }
+void AsyncWorker::start_check_all(bool force) { enqueue({.kind = Task::Kind::CheckAll, .force_refresh = force}); }
 void AsyncWorker::start_install_indices(std::vector<std::size_t> indices) {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (stop_) return;
-        cancel_requested_.store(false, std::memory_order_relaxed);
-        tasks_.push({Task::Kind::InstallIndices, false, std::move(indices)});
-    }
-    cv_.notify_one();
+    enqueue({.kind = Task::Kind::InstallIndices, .indices = std::move(indices)});
 }
-
-void AsyncWorker::request_network_reset() {
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (stop_) return;
-        tasks_.push({Task::Kind::ResetNetwork, false, {}});
-    }
-    cv_.notify_one();
+void AsyncWorker::start_batch_install(std::vector<std::size_t> indices) {
+    enqueue({.kind = Task::Kind::BatchInstall, .indices = std::move(indices)});
 }
+void AsyncWorker::start_confirm_source(std::size_t index, std::string package_id) {
+    enqueue({.kind = Task::Kind::ConfirmSource, .index = index, .text = std::move(package_id)});
+}
+void AsyncWorker::start_bind_source(std::size_t index, std::string input) {
+    enqueue({.kind = Task::Kind::BindSource, .index = index, .text = std::move(input)});
+}
+void AsyncWorker::start_restore_upstream(std::size_t index) {
+    enqueue({.kind = Task::Kind::RestoreUpstream, .index = index});
+}
+void AsyncWorker::start_add_app(std::string input) {
+    enqueue({.kind = Task::Kind::AddApp, .text = std::move(input)});
+}
+void AsyncWorker::start_release_notes(std::size_t index) {
+    enqueue({.kind = Task::Kind::ReleaseNotes, .index = index});
+}
+void AsyncWorker::request_network_reset() { enqueue({.kind = Task::Kind::ResetNetwork}); }
 
 void AsyncWorker::request_cancel() {
     cancel_requested_.store(true, std::memory_order_relaxed);
 }
 
 void AsyncWorker::poll_events(std::vector<WorkerEvent>& out_events) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!events_.empty()) {
-        out_events.insert(out_events.end(),
-                          std::make_move_iterator(events_.begin()),
-                          std::make_move_iterator(events_.end()));
-        events_.clear();
-    }
+    std::lock_guard lock(mutex_);
+    out_events.insert(out_events.end(), std::make_move_iterator(events_.begin()), std::make_move_iterator(events_.end()));
+    events_.clear();
 }
 
 void AsyncWorker::push_event(WorkerEvent ev) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard lock(mutex_);
     events_.push_back(std::move(ev));
 }
 
 std::uint64_t AsyncWorker::now_epoch() const {
-    if (clock_fn_) {
-        return clock_fn_();
-    }
-    const std::time_t t = std::time(nullptr);
-    return t > 0 ? static_cast<std::uint64_t>(t) : 0;
+    if (clock_fn_) return clock_fn_();
+    const std::time_t now = std::time(nullptr);
+    return now > 0 ? static_cast<std::uint64_t>(now) : 0;
+}
+
+std::filesystem::path AsyncWorker::config_path(std::string_view filename) const {
+    return resolve_sdmc_path("config/kaiupdater", sdmc_root_) / filename;
+}
+
+const CatalogSnapshot* AsyncWorker::snapshot() const {
+    return catalog_.snapshot() ? &*catalog_.snapshot() : nullptr;
 }
 
 void AsyncWorker::thread_loop() {
     for (;;) {
         Task task;
         {
-            std::unique_lock<std::mutex> lock(mutex_);
+            std::unique_lock lock(mutex_);
             cv_.wait(lock, [this] { return stop_ || !tasks_.empty(); });
-            if (stop_) {
-                return;
-            }
+            if (stop_) return;
             task = std::move(tasks_.front());
             tasks_.pop();
         }
         switch (task.kind) {
-        case Task::Kind::LoadInventory:
-            handle_load_inventory();
-            break;
-        case Task::Kind::CheckAll:
-            handle_check_all(task.force_refresh);
-            break;
-        case Task::Kind::InstallIndices:
-            handle_install_indices(task.indices);
-            break;
-        case Task::Kind::ResetNetwork:
+        case Task::Kind::LoadInventory: handle_load_inventory(); break;
+        case Task::Kind::CheckAll: handle_check_all(task.force_refresh); break;
+        case Task::Kind::InstallIndices: handle_install_indices(task.indices, false); break;
+        case Task::Kind::BatchInstall: handle_install_indices(task.indices, true); break;
+        case Task::Kind::ConfirmSource:
+        case Task::Kind::BindSource:
+        case Task::Kind::RestoreUpstream: handle_source_change(task); break;
+        case Task::Kind::AddApp: handle_add_app(task.text); break;
+        case Task::Kind::ReleaseNotes: handle_release_notes(task.index); break;
+        case Task::Kind::ResetNetwork: {
             http_.reset_network_state();
-            {
-                WorkerEvent nev;
-                nev.kind = WorkerEvent::Kind::NetworkResetDone;
-                nev.ok = true;
-                nev.recovery_required = recovery_required_;
-                push_event(std::move(nev));
-            }
+            WorkerEvent event;
+            event.kind = WorkerEvent::Kind::NetworkResetDone;
+            event.ok = true;
+            event.recovery_required = recovery_required_;
+            push_event(std::move(event));
             break;
         }
+        }
     }
+}
+
+bool AsyncWorker::load_sources(std::string& error) {
+    if (!bindings_.load(config_path("bindings.json"), error) ||
+        !custom_repos_.load(config_path("custom_repos.json"), error)) return false;
+    std::error_code ec;
+    const auto legacy = config_path("repos.json");
+    if (!std::filesystem::exists(legacy, ec)) {
+        if (ec) error = "Failed probing repos.json: " + ec.message();
+        return !ec;
+    }
+
+    std::vector<RepositoryEntry> entries;
+    if (!load_repos_json(legacy, entries, error)) return false;
+    bool custom_changed = false;
+    bool bindings_changed = false;
+    for (const auto& entry : entries) {
+        const auto& rel = entry.canonical_target_rel;
+        if (bindings_.entries.contains(rel)) continue;
+        custom_changed |= custom_repos_.entries.try_emplace({rel, entry.repo}, entry).second;
+        SourceBinding binding;
+        binding.canonical_target_rel = rel;
+        binding.repo_slug = entry.repo;
+        binding.confirmed = true;
+        bindings_changed |= bindings_.entries.emplace(rel, std::move(binding)).second;
+    }
+    // Publish definitions before bindings so an interrupted migration can be retried.
+    return (!custom_changed || custom_repos_.save(config_path("custom_repos.json"), error)) &&
+           (!bindings_changed || bindings_.save(config_path("bindings.json"), error));
+}
+
+bool AsyncWorker::set_binding(const SourceBinding& binding, const CustomRepoEntry* custom, std::string& error) {
+    if (custom) {
+        auto updated = custom_repos_;
+        updated.entries.insert_or_assign({binding.canonical_target_rel, custom->repo}, *custom);
+        if (!updated.save(config_path("custom_repos.json"), error)) return false;
+        custom_repos_ = std::move(updated);
+    }
+    auto updated = bindings_;
+    updated.entries.insert_or_assign(binding.canonical_target_rel, binding);
+    if (!updated.save(config_path("bindings.json"), error)) return false;
+    bindings_ = std::move(updated);
+    return true;
+}
+
+void AsyncWorker::publish_inventory(WorkerEvent::Kind kind, bool ok, std::string text) {
+    WorkerEvent event;
+    event.kind = kind;
+    event.ok = ok;
+    event.text = std::move(text);
+    event.rate_limit_label = format_rate_limit(cache_.rate_limit());
+    event.recovery_required = recovery_required_;
+    event.apps = apps_;
+    event.icons = icons_;
+    push_event(std::move(event));
 }
 
 void AsyncWorker::handle_load_inventory() {
-    const std::filesystem::path cfg_path = resolve_sdmc_path("config/kaiupdater/config.json", sdmc_root_);
-    const std::filesystem::path repos_path = resolve_sdmc_path("config/kaiupdater/repos.json", sdmc_root_);
-    const std::filesystem::path state_path = resolve_sdmc_path("config/kaiupdater/state.json", sdmc_root_);
-    const std::filesystem::path cache_path = resolve_sdmc_path("config/kaiupdater/cache.json", sdmc_root_);
-
-    std::string err;
-    (void)load_app_config_json(cfg_path, config_, err);
-    std::string state_err;
-    const bool state_loaded = state_.load(state_path, state_err);
-    (void)cache_.load(cache_path, err);
-    if (!state_loaded) {
-        recovery_required_ = true;
-    }
-
+    std::string error;
+    (void)load_app_config_json(config_path("config.json"), config_, error);
+    (void)cache_.load(config_path("cache.json"), error);
+    const auto state_path = config_path("state.json");
+    const bool state_loaded = state_.load(state_path, error);
+    std::string state_error = state_loaded ? "" : error;
     TransactionInstaller installer(sdmc_root_, self_nro_rel_path_);
-    const RecoveryOutcome rec = installer.recover_pending_transactions(&state_, &state_path);
-    recovery_required_ = recovery_required_ || rec.recovery_required || installer.has_unresolved_journal();
-
-    std::vector<RepositoryEntry> entries;
-    std::string repos_err;
-    std::error_code ec;
-    if (!std::filesystem::exists(repos_path, ec)) {
-        apps_.clear();
-        icons_.clear();
-        WorkerEvent ev;
-        ev.kind = WorkerEvent::Kind::InventoryLoaded;
-        ev.ok = false;
-        ev.text = "No config found at sdmc:/config/kaiupdater/repos.json";
-        if (!state_loaded) {
-            ev.text += " | " + state_err;
-        }
-        ev.rate_limit_label = format_rate_limit(cache_.rate_limit());
-        ev.recovery_required = recovery_required_;
-        push_event(std::move(ev));
-        return;
-    }
-
-    if (!load_repos_json(repos_path, entries, repos_err)) {
-        apps_.clear();
-        icons_.clear();
-        WorkerEvent ev;
-        ev.kind = WorkerEvent::Kind::InventoryLoaded;
-        ev.ok = false;
-        ev.text = repos_err;
-        if (!state_loaded) {
-            ev.text += " | " + state_err;
-        }
-        ev.rate_limit_label = format_rate_limit(cache_.rate_limit());
-        ev.recovery_required = recovery_required_;
-        push_event(std::move(ev));
-        return;
-    }
-
-    // Recovery-required mode must not drop installation records or rewrite state.json.
-    const bool persist_inventory = state_loaded && !recovery_required_;
-    const auto inv = inspect_local_inventory(entries, state_, sdmc_root_, persist_inventory);
-    std::string save_err;
-    if (persist_inventory && !state_.save(state_path, save_err)) {
+    const auto recovery = installer.recover_pending_transactions(&state_, &state_path);
+    recovery_required_ = !state_loaded || recovery.recovery_required || installer.has_unresolved_journal();
+    if (!recovery_required_ && state_.needs_migration() && !state_.save(state_path, state_error)) {
         recovery_required_ = true;
     }
+    (void)catalog_.load_best_available_snapshot();
+    sources_loaded_ = load_sources(error);
+    if (sources_loaded_) {
+        rebuild_inventory(false);
+    } else {
+        apps_.clear();
+        icons_.clear();
+    }
+    std::string banner = !sources_loaded_ ? error : recovery.summary;
+    if (recovery_required_) banner = "RECOVERY REQUIRED: " + (state_error.empty() ? recovery.error : state_error);
+    publish_inventory(WorkerEvent::Kind::InventoryLoaded, sources_loaded_, std::move(banner));
+}
 
-    apps_.clear();
-    icons_.clear();
-    apps_.reserve(inv.size());
-    icons_.reserve(inv.size());
+ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool check_custom, bool force_refresh,
+                                       std::unordered_map<std::string, ReleaseFetchResult>& fetches) {
+    const auto& rel = local.entry.canonical_target_rel;
+    auto found = bindings_.entries.find(rel);
+    const SourceBinding* binding = found == bindings_.entries.end() ? nullptr : &found->second;
+    auto identified = identify_local_app(local, snapshot(), binding);
+    std::string binding_error;
+    if (!binding && identified.level == IdentificationLevel::ExactSha256 && identified.candidates.size() == 1) {
+        const auto exact = make_catalog_binding(local, identified.candidates.front());
+        if (set_binding(exact, nullptr, binding_error)) binding = &bindings_.entries.at(rel);
+    }
 
-    std::size_t invalidated_count = 0;
-    for (const auto& item : inv) {
-        if (item.state_invalidated_externally) {
-            ++invalidated_count;
-        }
-        ManagedAppStatus st;
-        st.local = item;
-        st.protected_target = is_protected_path(item.entry.canonical_target_rel, self_nro_rel_path_);
-        st.unauthorized_target = !is_authorized_v1_nro_target(item.entry.canonical_target_rel, self_nro_rel_path_);
-        if (item.entry.type != PackageType::Nro) {
-            st.status = UpdateStatus::UnsupportedPackageType;
-            st.status_detail = "ZIP package support scheduled for v0.2.0";
-        } else if (st.protected_target || st.unauthorized_target) {
-            st.status = UpdateStatus::UnauthorizedTarget;
-            st.status_detail = st.protected_target
-                ? ("Protected destination blocked: " + item.entry.canonical_target_rel)
-                : ("Destination must be under sdmc:/switch/*.nro: " + item.entry.canonical_target_rel);
-        } else if (!item.installed) {
-            st.status = UpdateStatus::NotInstalled;
-            st.status_detail = "Not installed locally; press X to check releases";
+    ManagedAppStatus app;
+    app.local = local;
+    app.protected_target = is_protected_path(rel, self_nro_rel_path_);
+    app.unauthorized_target = !is_authorized_v1_nro_target(rel, self_nro_rel_path_);
+    app.auto_batch_eligible = false;
+    if (app.unauthorized_target || !is_eligible_component(rel)) {
+        app.catalog_status = CatalogAppStatus::UnsupportedPackageOrAsset;
+        app.status_detail = "Protected or ineligible destination";
+    } else if (local.installed && (!local.nro.valid_nro || local.disk_sha256.empty() ||
+                                    local.nro.platform != NroPlatformTarget::Switch2)) {
+        app.catalog_status = CatalogAppStatus::UnsupportedPackageOrAsset;
+        app.status_detail = local.disk_sha256.empty() ? "Unable to hash local NRO" :
+            !local.nro.valid_nro ? local.nro.error : "Local NRO does not target Switch 2";
+    } else if (local.installed && !local.nro.valid_nacp) {
+        app.catalog_status = binding ? CatalogAppStatus::UnsupportedPackageOrAsset : CatalogAppStatus::VersionOrderUnknown;
+        app.status_detail = "No readable NACP identity.";
+    } else if (identified.identity_conflict || (!binding && !identified.candidates.empty()) ||
+               (binding && !binding->confirmed)) {
+        app.catalog_status = CatalogAppStatus::SourceConfirmationRequired;
+        app.status_detail = identified.identity_conflict ? "The local app or catalog repository identity changed." :
+            identified.level == IdentificationLevel::FilenameSuggestion ? "Suggested by filename." :
+            "Choose the GitHub repository this app should track.";
+        if (!binding_error.empty()) app.status_detail += " " + binding_error;
+    } else if (!binding) {
+        app.catalog_status = CatalogAppStatus::VersionOrderUnknown;
+        app.status_detail = local.nro.valid_nacp ? "Unidentified. Use Minus to bind a source." :
+            "Unidentified. No readable NACP identity. Use Minus to bind a source.";
+    } else if (binding->source_kind == SourceKind::CatalogPackage) {
+        if (identified.candidates.empty()) {
+            app.catalog_status = CatalogAppStatus::UpdateCheckFailed;
+            app.status_detail = "The bound package is absent from the catalog.";
         } else {
-            st.status = UpdateStatus::NotChecked;
-            st.status_detail = item.effective_local_version.empty()
-                ? "Installed (no NACP version); press X to check"
-                : ("Installed " + item.effective_local_version + "; press X to check");
+            const auto& pkg = identified.candidates.front();
+            app = resolve_catalog_status(local, pkg, catalog_.is_package_fresh_for_batch(pkg));
         }
-
-        // Hydrate cached release metadata if present
-        const auto cached = cache_.find(GitHubClient::make_cache_key(item.entry));
-        if (cached.has_value()) {
-            ReleaseFetchResult fr;
-            fr.status = ReleaseFetchStatus::NotModifiedFromCache;
-            fr.freshness = ReleaseFreshness::StaleCache;
-            fr.from_cache = true;
-            fr.release = cached->release;
-            st = resolve_app_status(item, fr, self_nro_rel_path_);
-        }
-
-        std::shared_ptr<const DecodedIcon> decoded;
-        if (icon_decoder_ && item.installed && item.nro.valid_aset && item.nro.icon_size > 0) {
-            std::vector<std::uint8_t> jpeg;
-            const std::filesystem::path nro_abs =
-                resolve_sdmc_path(item.entry.canonical_target_rel, sdmc_root_);
-            if (read_nro_icon_bytes(nro_abs, item.nro, jpeg)) {
-                decoded = icon_decoder_(jpeg);
+    } else {
+        auto custom = custom_repos_.entries.find({rel, binding->repo_slug});
+        if (custom == custom_repos_.entries.end()) {
+            app.catalog_status = CatalogAppStatus::UpdateCheckFailed;
+            app.status_detail = "Custom source definition is missing.";
+        } else {
+            auto configured = local;
+            configured.entry = custom->second;
+            if (local.installed && !local.nro.title.empty()) configured.entry.name = local.entry.name;
+            app.local = configured;
+            const auto key = GitHubClient::make_cache_key(configured.entry);
+            if (!custom_target_eligible(configured.entry, self_nro_rel_path_) || configured.entry.type != PackageType::Nro) {
+                app = resolve_app_status(configured, {}, self_nro_rel_path_);
+            } else if (const auto fetched = fetches.find(key); fetched != fetches.end()) {
+                app = resolve_app_status(configured, fetched->second, self_nro_rel_path_);
+            } else if (check_custom && !cancel_requested_.load(std::memory_order_relaxed)) {
+                GitHubClient gh(http_);
+                const auto fetch = gh.fetch_release(configured.entry, config_, cache_, now_epoch(), force_refresh, &cancel_requested_);
+                fetches.emplace(key, fetch);
+                app = resolve_app_status(configured, fetch, self_nro_rel_path_);
+            } else if (const auto cached = cache_.find(key)) {
+                ReleaseFetchResult fetch;
+                fetch.status = ReleaseFetchStatus::NotModifiedFromCache;
+                fetch.freshness = ReleaseFreshness::StaleCache;
+                fetch.from_cache = true;
+                fetch.release = cached->release;
+                app = resolve_app_status(configured, fetch, self_nro_rel_path_);
+            } else {
+                app.catalog_status = CatalogAppStatus::UpdateCheckFailed;
+                app.status_detail = "Press X to check this custom repository.";
             }
         }
+    }
+    if (binding) {
+        app.binding = *binding;
+        if (app.local.entry.repo.empty()) app.local.entry.repo = binding->repo_slug;
+        if (binding->source_switched_pending_install && app.selected_asset && !app.configured_checksum_missing) {
+            app.status = local.installed ? UpdateStatus::UpdateAvailable : UpdateStatus::NotInstalled;
+            app.catalog_status = app.freshness == ReleaseFreshness::StaleCache &&
+                                 binding->source_kind == SourceKind::CatalogPackage
+                ? CatalogAppStatus::StaleMetadata : CatalogAppStatus::UpdateAvailable;
+            app.status_detail = "Replace this app with the selected source. Versions from these sources are not compared.";
+            app.auto_batch_eligible = false;
+            app.explicit_install_confirmation = true;
+        }
+    }
+    app.identification_level = identified.level;
+    app.catalog_candidates = std::move(identified.candidates);
+    app.identity_conflict = identified.identity_conflict;
+    return app;
+}
 
-        apps_.push_back(std::move(st));
-        icons_.push_back(std::move(decoded));
+void AsyncWorker::rebuild_inventory(bool check_custom, bool force_refresh, std::string_view custom_target) {
+    const auto inventory = discover_local_inventory(sdmc_root_, config_path("local_hashes.json"),
+                                                     bindings_, custom_repos_, state_, self_nro_rel_path_);
+    apps_.clear();
+    icons_.clear();
+    std::unordered_map<std::string, ReleaseFetchResult> fetches;
+    for (const auto& local : inventory) {
+        const bool check = check_custom && (custom_target.empty() || local.entry.canonical_target_rel == custom_target);
+        apps_.push_back(plan_app(local, check, force_refresh, fetches));
+        std::shared_ptr<const DecodedIcon> icon;
+        if (icon_decoder_ && local.installed && local.nro.valid_aset && local.nro.icon_size > 0) {
+            std::vector<std::uint8_t> jpeg;
+            const auto path = resolve_sdmc_path(local.entry.canonical_target_rel, sdmc_root_);
+            if (read_nro_icon_bytes(path, local.nro, jpeg)) icon = icon_decoder_(jpeg);
+        }
+        icons_.push_back(std::move(icon));
     }
-
-    std::string banner;
-    if (!state_loaded) {
-        banner = "RECOVERY REQUIRED: " + state_err;
-    } else if (recovery_required_) {
-        banner = "RECOVERY REQUIRED: " + (rec.error.empty() ? state_err : rec.error);
-    } else {
-        banner = rec.summary;
-    }
-    if (!save_err.empty()) {
-        if (!banner.empty()) banner += " | ";
-        banner += "state save failed: " + save_err;
-    }
-    if (invalidated_count > 0) {
-        if (!banner.empty()) banner += " | ";
-        banner += std::to_string(invalidated_count) + " modified externally (re-read NACP)";
-    }
-
-    WorkerEvent ev;
-    ev.kind = WorkerEvent::Kind::InventoryLoaded;
-    ev.ok = true;
-    ev.text = banner;
-    ev.rate_limit_label = format_rate_limit(cache_.rate_limit());
-    ev.apps = apps_;
-    ev.icons = icons_;
-    ev.recovery_required = recovery_required_;
-    push_event(std::move(ev));
 }
 
 void AsyncWorker::handle_check_all(bool force_refresh) {
-    GitHubClient gh(http_);
-    const std::filesystem::path state_path = resolve_sdmc_path("config/kaiupdater/state.json", sdmc_root_);
-    const std::filesystem::path cache_path = resolve_sdmc_path("config/kaiupdater/cache.json", sdmc_root_);
-    std::string rl_label = format_rate_limit(cache_.rate_limit());
-    std::string state_save_err;
-    std::size_t updates = 0;
-    std::size_t errors = 0;
+    const auto refresh = catalog_.refresh_catalog(&cancel_requested_);
+    if (sources_loaded_) rebuild_inventory(true, force_refresh);
+    std::string error;
+    if (sources_loaded_ && !cache_.save(config_path("cache.json"), error)) error = " | " + error;
+    const auto count = std::ranges::count_if(apps_, [](const auto& app) {
+        return app.catalog_status == CatalogAppStatus::UpdateAvailable && app.local.installed;
+    });
+    std::string message = cancel_requested_.load(std::memory_order_relaxed) ? "Update check cancelled" :
+        "Checked " + std::to_string(apps_.size()) + " apps, " + std::to_string(count) + " updates";
+    if (!refresh.error.empty()) message += " | " + refresh.error;
+    publish_inventory(WorkerEvent::Kind::CheckFinished, sources_loaded_, message + error);
+}
 
-    // Refresh on-disk NRO metadata & SHA-256 inventory before checking updates
-    if (!apps_.empty()) {
-        std::vector<RepositoryEntry> entries;
-        entries.reserve(apps_.size());
-        for (const auto& a : apps_) {
-            entries.push_back(a.local.entry);
-        }
-        const bool persist_inventory = !recovery_required_;
-        const auto refreshed = inspect_local_inventory(entries, state_, sdmc_root_, persist_inventory);
-        if (persist_inventory && !state_.save(state_path, state_save_err)) {
-            recovery_required_ = true;
-        }
-        for (std::size_t i = 0; i < apps_.size() && i < refreshed.size(); ++i) {
-            apps_[i].local = refreshed[i];
-        }
+InstallResult AsyncWorker::install_app(const ManagedAppStatus& app, DownloadProgressFn progress) {
+    InstallResult result;
+    if (recovery_required_ || !sources_loaded_) {
+        result.recovery_required = recovery_required_;
+        result.error = "Resolve inventory or recovery errors before installing.";
+        return result;
     }
+    if (!can_install_app(app)) {
+        result.error = "This app does not have an eligible, confirmed release to install.";
+        return result;
+    }
+    TransactionInstaller installer(sdmc_root_, self_nro_rel_path_);
+    GitHubClient gh(http_);
+    result = installer.install_nro(app, gh, config_, state_, config_path("state.json"),
+                                   std::move(progress), &cancel_requested_, now_epoch());
+    recovery_required_ |= result.recovery_required;
+    return result;
+}
 
-    std::unordered_map<std::string, ReleaseFetchResult> dedup_fetches;
-
-    for (std::size_t i = 0; i < apps_.size(); ++i) {
+void AsyncWorker::handle_install_indices(const std::vector<std::size_t>& indices, bool batch) {
+    WorkerEvent done;
+    done.kind = WorkerEvent::Kind::BatchFinished;
+    for (std::size_t step = 0; step < indices.size(); ++step) {
         if (cancel_requested_.load(std::memory_order_relaxed)) {
+            done.cancelled = true;
             break;
         }
-        const auto& local = apps_[i].local;
-        const std::string key = GitHubClient::make_cache_key(local.entry);
-        ReleaseFetchResult fr;
-        const auto found = dedup_fetches.find(key);
-        if (found != dedup_fetches.end()) {
-            fr = found->second;
-        } else {
-            fr = gh.fetch_release(
-                local.entry, config_, cache_, now_epoch(), force_refresh, &cancel_requested_);
-            dedup_fetches.emplace(key, fr);
+        const auto index = indices[step];
+        if (index >= apps_.size()) continue;
+        const auto& app = apps_[index];
+        InstallResult result;
+        if (batch) {
+            const auto* pkg = app.binding ? find_catalog_package(snapshot(), app.binding->package_id) : nullptr;
+            if (select_batch_update_indices(std::span(&app, 1)).empty() || !pkg ||
+                !catalog_.is_package_fresh_for_batch(*pkg)) {
+                result.error = "Batch eligibility or catalog freshness changed. Check again before updating.";
+            }
         }
-
-        apps_[i] = resolve_app_status(local, fr, self_nro_rel_path_);
-        if (fr.rate_limit.limit > 0 || fr.rate_limit.remaining >= 0) {
-            rl_label = format_rate_limit(fr.rate_limit);
+        if (result.error.empty()) {
+            result = install_app(app, [&](std::uint64_t bytes, std::uint64_t total) {
+                WorkerEvent progress;
+                progress.kind = WorkerEvent::Kind::InstallProgress;
+                progress.index = step;
+                progress.total_count = indices.size();
+                progress.bytes = bytes;
+                progress.total_bytes = total;
+                progress.text = app.local.entry.name;
+                push_event(std::move(progress));
+                return !cancel_requested_.load(std::memory_order_relaxed);
+            });
         }
-
-        if (apps_[i].status == UpdateStatus::UpdateAvailable) {
-            ++updates;
-        } else if (apps_[i].status == UpdateStatus::CheckError ||
-                   apps_[i].status == UpdateStatus::RateLimited ||
-                   apps_[i].status == UpdateStatus::AmbiguousAsset ||
-                   apps_[i].status == UpdateStatus::MissingChecksumManifest ||
-                   apps_[i].status == UpdateStatus::UnauthorizedTarget) {
-            ++errors;
+        if (result.ok && app.binding) {
+            auto binding = *app.binding;
+            binding.confirmed_local_sha256 = result.installed_sha256;
+            binding.source_switched_pending_install = false;
+            if (!set_binding(binding, nullptr, result.error)) {
+                result.error = "App installed, but the source binding could not be saved: " + result.error;
+                result.ok = false;
+            }
         }
+        done.succeeded += result.ok;
+        done.failed += !result.ok && !result.cancelled;
+        done.cancelled = result.cancelled;
 
-        WorkerEvent ev;
-        ev.kind = WorkerEvent::Kind::CheckProgress;
-        ev.index = i;
-        ev.total_count = apps_.size();
-        ev.single_app = apps_[i];
-        ev.rate_limit_label = rl_label;
-        ev.recovery_required = recovery_required_;
-        push_event(std::move(ev));
+        WorkerEvent item;
+        item.kind = WorkerEvent::Kind::InstallItemDone;
+        item.index = index;
+        item.ok = result.ok;
+        item.cancelled = result.cancelled;
+        item.text = std::move(result.error);
+        item.single_app = app;
+        item.recovery_required = recovery_required_;
+        push_event(std::move(item));
+        if (done.cancelled || recovery_required_) break;
     }
-
-    std::string cache_err;
-    const bool cache_saved = cache_.save(cache_path, cache_err);
-
-    WorkerEvent done;
-    done.kind = WorkerEvent::Kind::CheckFinished;
-    done.cancelled = cancel_requested_.load(std::memory_order_relaxed);
-    done.rate_limit_label = rl_label;
+    rebuild_inventory(false);
+    publish_inventory(WorkerEvent::Kind::InventoryChanged, true, {});
     done.recovery_required = recovery_required_;
-    if (done.cancelled) {
-        done.text = "Update check cancelled";
-    } else {
-        done.text = "Checked " + std::to_string(apps_.size()) + " apps: " +
-                    std::to_string(updates) + " update(s)" +
-                    (errors > 0 ? (", " + std::to_string(errors) + " issue(s)") : "");
-    }
-    if (!state_save_err.empty()) {
-        done.text += " | state save failed: " + state_save_err;
-    }
-    if (!cache_saved) {
-        done.text += " | cache save failed: " + cache_err;
-    }
+    done.text = done.cancelled ? "Update cancelled" :
+        "Installed " + std::to_string(done.succeeded) + " apps, " + std::to_string(done.failed) + " failed";
     push_event(std::move(done));
 }
 
-void AsyncWorker::handle_install_indices(const std::vector<std::size_t>& indices) {
-    GitHubClient gh(http_);
-    TransactionInstaller installer(sdmc_root_, self_nro_rel_path_);
-    const std::filesystem::path state_path = resolve_sdmc_path("config/kaiupdater/state.json", sdmc_root_);
-
-    std::size_t succeeded = 0;
-    std::size_t failed = 0;
-    bool cancelled = false;
-
-    for (std::size_t step = 0; step < indices.size(); ++step) {
-        if (cancel_requested_.load(std::memory_order_relaxed)) {
-            cancelled = true;
-            break;
-        }
-        const std::size_t app_idx = indices[step];
-        if (app_idx >= apps_.size()) {
-            continue;
-        }
-
-        const auto& app = apps_[app_idx];
-        auto prog_cb = [this, step, &indices, &app](std::uint64_t dl, std::uint64_t total) -> bool {
-            WorkerEvent pev;
-            pev.kind = WorkerEvent::Kind::InstallProgress;
-            pev.index = step;
-            pev.total_count = indices.size();
-            pev.bytes = dl;
-            pev.total_bytes = total;
-            pev.text = app.local.entry.name;
-            push_event(std::move(pev));
-            return !cancel_requested_.load(std::memory_order_relaxed);
-        };
-
-        const InstallResult res = installer.install_nro(
-            app, gh, config_, state_, state_path, prog_cb, &cancel_requested_, now_epoch());
-
-        if (res.recovery_required) {
-            recovery_required_ = true;
-        }
-
-        if (res.ok) {
-            ++succeeded;
-            auto refreshed = inspect_local_inventory({app.local.entry}, state_, sdmc_root_, false);
-            if (!refreshed.empty()) {
-                ReleaseFetchResult fr;
-                fr.status = ReleaseFetchStatus::Ok;
-                fr.freshness = ReleaseFreshness::Fresh;
-                fr.release = app.release;
-                apps_[app_idx] = resolve_app_status(refreshed[0], fr, self_nro_rel_path_);
-            }
-        } else if (res.cancelled) {
-            cancelled = true;
-        } else {
-            ++failed;
-        }
-
-        WorkerEvent item_ev;
-        item_ev.kind = WorkerEvent::Kind::InstallItemDone;
-        item_ev.index = app_idx;
-        item_ev.ok = res.ok;
-        item_ev.cancelled = res.cancelled;
-        item_ev.text = res.error;
-        item_ev.single_app = apps_[app_idx];
-        item_ev.recovery_required = recovery_required_;
-        push_event(std::move(item_ev));
-
-        if (cancelled || res.recovery_required) {
-            break;
-        }
+void AsyncWorker::handle_source_change(const Task& task) {
+    std::string error;
+    if (!sources_loaded_ || task.index >= apps_.size()) {
+        publish_inventory(WorkerEvent::Kind::SourceChanged, false, "No app selected.");
+        return;
     }
-
-    WorkerEvent done;
-    done.kind = WorkerEvent::Kind::BatchFinished;
-    done.succeeded = succeeded;
-    done.failed = failed;
-    done.cancelled = cancelled;
-    done.recovery_required = recovery_required_;
-    if (done.recovery_required) {
-        done.text = "Recovery required before further installs";
-    } else if (cancelled) {
-        done.text = "Update cancelled (installed " + std::to_string(succeeded) + ")";
-    } else if (failed == 0) {
-        done.text = "Successfully updated " + std::to_string(succeeded) + " app(s)";
+    const auto& app = apps_[task.index];
+    const auto& rel = app.local.entry.canonical_target_rel;
+    auto binding = app.binding.value_or(SourceBinding{});
+    const auto previous = binding;
+    binding.canonical_target_rel = rel;
+    const CatalogPackageRecord* pkg = nullptr;
+    std::optional<CustomRepoEntry> custom;
+    if (!is_authorized_v1_nro_target(rel, self_nro_rel_path_) || !is_eligible_component(rel)) {
+        error = "This destination is protected or ineligible.";
+    } else if (task.kind == Task::Kind::ConfirmSource) {
+        const auto candidate = std::ranges::find(app.catalog_candidates, task.text, &CatalogPackageRecord::package_id);
+        if (candidate != app.catalog_candidates.end()) pkg = &*candidate;
+        else error = "The selected catalog source is no longer available.";
+    } else if (task.kind == Task::Kind::RestoreUpstream) {
+        if (binding.can_restore_upstream()) pkg = find_catalog_package(snapshot(), binding.original_package_id);
+        if (!pkg || pkg->github_repo_id != binding.original_github_repo_id) {
+            error = "The original repository identity is unavailable in the catalog.";
+        }
     } else {
-        done.text = "Updated " + std::to_string(succeeded) + ", failed " + std::to_string(failed);
+        const auto source = parse_github_source(task.text);
+        if (!source || !is_eligible_repo(source->repo_slug)) {
+            error = "Enter an eligible GitHub owner/repo or release URL.";
+        } else {
+            if (snapshot() && source->pinned_tag.empty()) {
+                for (const auto& candidate : snapshot()->packages) {
+                    if (!catalog_matches_repo(candidate, source->repo_slug)) continue;
+                    if (pkg) {
+                        error = "Multiple catalog packages use that repository. Choose a suggested package or provide a release tag.";
+                        break;
+                    }
+                    pkg = &candidate;
+                }
+            }
+            if (!pkg && error.empty()) {
+                const auto existing = custom_repos_.entries.find({rel, source->repo_slug});
+                if (existing != custom_repos_.entries.end()) custom = existing->second;
+                else {
+                    custom.emplace();
+                    custom->name = app.local.entry.name;
+                    custom->repo = source->repo_slug;
+                    custom->asset = "*.nro";
+                    custom->target = rel;
+                    custom->canonical_target_rel = rel;
+                    custom->id = rel;
+                }
+                custom->pinned_tag = source->pinned_tag;
+                binding.source_kind = SourceKind::CustomRepo;
+                binding.package_id.clear();
+                binding.github_repo_id = 0;
+                binding.repo_slug = source->repo_slug;
+            }
+        }
     }
-    push_event(std::move(done));
+    if (error.empty()) {
+        if (pkg) set_catalog_source(binding, *pkg);
+        const bool changed = !previous.repo_slug.empty() &&
+            (binding.repo_slug != previous.repo_slug || binding.package_id != previous.package_id ||
+             binding.github_repo_id != previous.github_repo_id || binding.source_kind != previous.source_kind ||
+             (custom && custom->pinned_tag != app.local.entry.pinned_tag));
+        binding.confirmed = true;
+        binding.confirmed_local_sha256 = app.local.disk_sha256;
+        binding.source_switched_pending_install |= changed;
+        if (set_binding(binding, custom ? &*custom : nullptr, error)) {
+            rebuild_inventory(custom.has_value(), false, binding.canonical_target_rel);
+            std::string cache_error;
+            if (custom) (void)cache_.save(config_path("cache.json"), cache_error);
+            publish_inventory(WorkerEvent::Kind::SourceChanged, true, "Tracking " + binding.repo_slug);
+            return;
+        }
+    }
+    publish_inventory(WorkerEvent::Kind::SourceChanged, false, std::move(error));
+}
+
+void AsyncWorker::handle_add_app(std::string_view input) {
+    const auto fail = [&](std::string error) {
+        publish_inventory(WorkerEvent::Kind::SourceChanged, false, std::move(error));
+    };
+    if (!sources_loaded_ || recovery_required_) {
+        fail("Resolve inventory or recovery errors before installing.");
+        return;
+    }
+    const auto source = parse_github_source(input);
+    if (!source || !is_eligible_repo(source->repo_slug)) {
+        fail("Enter an eligible GitHub owner/repo or release URL.");
+        return;
+    }
+    const CatalogPackageRecord* pkg = nullptr;
+    if (snapshot() && source->pinned_tag.empty()) {
+        for (const auto& candidate : snapshot()->packages) {
+            if (!catalog_matches_repo(candidate, source->repo_slug)) continue;
+            if (pkg) {
+                fail("Multiple catalog packages use that repository. Specify a release tag.");
+                return;
+            }
+            pkg = &candidate;
+        }
+    }
+
+    LocalInventoryItem local;
+    auto& entry = local.entry;
+    SourceBinding binding;
+    std::optional<CustomRepoEntry> custom;
+    ManagedAppStatus app;
+    if (pkg) {
+        entry.canonical_target_rel = pkg->default_target_rel;
+        app = resolve_catalog_status(local, *pkg, catalog_.is_package_fresh_for_batch(*pkg));
+        binding = make_catalog_binding(local, *pkg);
+    } else {
+        entry.repo = source->repo_slug;
+        entry.pinned_tag = source->pinned_tag;
+        entry.name = source->repo_slug.substr(source->repo_slug.find('/') + 1);
+        entry.asset = "*.nro";
+        GitHubClient gh(http_);
+        const auto fetch = gh.fetch_release(entry, config_, cache_, now_epoch(), false, &cancel_requested_);
+        std::string cache_error;
+        (void)cache_.save(config_path("cache.json"), cache_error);
+        if (!fetch.release || fetch.status == ReleaseFetchStatus::Error || fetch.status == ReleaseFetchStatus::Cancelled) {
+            fail(fetch.error.empty() ? "A GitHub release could not be resolved." : fetch.error);
+            return;
+        }
+        const auto match = match_release_assets(entry, fetch.release->assets);
+        if (match.status != AssetMatchStatus::Matched) {
+            fail(match.status == AssetMatchStatus::Ambiguous
+                ? "Release has multiple NRO assets. Enter a release tag with a single NRO asset."
+                : "Release has no NRO asset. Enter a release tag containing a Switch 2 NRO.");
+            return;
+        }
+        entry.canonical_target_rel = "switch/" + entry.name + "/" + match.asset->name;
+        entry.id = entry.canonical_target_rel;
+        entry.target = entry.canonical_target_rel;
+        entry.asset = match.asset->name;
+        app = resolve_app_status(local, fetch, self_nro_rel_path_);
+        binding.canonical_target_rel = entry.canonical_target_rel;
+        binding.repo_slug = entry.repo;
+        custom = entry;
+    }
+    const auto& rel = entry.canonical_target_rel;
+    if (!is_authorized_v1_nro_target(rel, self_nro_rel_path_) || !is_eligible_component(rel)) {
+        fail("The app destination is protected or ineligible.");
+        return;
+    }
+    if (bindings_.entries.contains(rel) || std::ranges::any_of(apps_, [&](const auto& existing) {
+            return existing.local.entry.canonical_target_rel == rel;
+        })) {
+        fail("That destination is already in the inventory. Select the app and use Manage Sources.");
+        return;
+    }
+    if (!app.selected_asset || !app.has_cryptographic_verification) {
+        fail(app.selected_asset ? "The release asset has no published SHA-256 digest." : app.status_detail);
+        return;
+    }
+
+    const auto result = install_app(app, [&](std::uint64_t bytes, std::uint64_t total) {
+        WorkerEvent progress;
+        progress.kind = WorkerEvent::Kind::InstallProgress;
+        progress.text = app.local.entry.name;
+        progress.total_count = 1;
+        progress.bytes = bytes;
+        progress.total_bytes = total;
+        push_event(std::move(progress));
+        return !cancel_requested_.load(std::memory_order_relaxed);
+    });
+    if (!result.ok) {
+        fail(result.error);
+        return;
+    }
+    binding.confirmed = true;
+    binding.confirmed_local_sha256 = result.installed_sha256;
+    std::string error;
+    const bool saved = set_binding(binding, custom ? &*custom : nullptr, error);
+    rebuild_inventory(false);
+    publish_inventory(WorkerEvent::Kind::SourceChanged, saved,
+                      saved ? "Installed " + app.local.entry.name : "Installed, but source binding could not be saved: " + error);
+}
+
+void AsyncWorker::handle_release_notes(std::size_t index) {
+    if (index >= apps_.size()) return;
+    const auto& app = apps_[index];
+    WorkerEvent event;
+    event.kind = WorkerEvent::Kind::ReleaseNotesLoaded;
+    event.index = index;
+    if (app.release) {
+        event.text = app.release->body;
+        if (event.text.empty() && app.binding && app.binding->source_kind == SourceKind::CatalogPackage) {
+            auto entry = app.local.entry;
+            entry.pinned_tag = app.release->tag_name;
+            GitHubClient gh(http_);
+            const auto fetch = gh.fetch_release(entry, config_, cache_, now_epoch(), false, &cancel_requested_);
+            if (fetch.release) event.text = fetch.release->body;
+            else event.text = fetch.error;
+        }
+    }
+    if (event.text.empty()) event.text = "No release notes available.";
+    push_event(std::move(event));
 }
 
 } // namespace kaiupdater

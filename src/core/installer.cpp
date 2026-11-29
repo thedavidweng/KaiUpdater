@@ -140,9 +140,11 @@ bool write_journal(const std::filesystem::path& jpath,
     yyjson_mut_obj_add_uint(doc, root, "schema_version", j.schema_version);
     yyjson_mut_obj_add_strcpy(doc, root, "tx_id", j.tx_id.c_str());
     yyjson_mut_obj_add_strcpy(doc, root, "phase", phase_to_str(j.phase));
-    yyjson_mut_obj_add_strcpy(doc, root, "repo_id", j.repo_id.c_str());
+    yyjson_mut_obj_add_strcpy(doc, root, "package_id", j.package_id.c_str());
+    yyjson_mut_obj_add_uint(doc, root, "github_repo_id", j.github_repo_id);
+    yyjson_mut_obj_add_strcpy(doc, root, "nacp_version", j.nacp_version.c_str());
     yyjson_mut_obj_add_strcpy(doc, root, "repo", j.repo.c_str());
-    yyjson_mut_obj_add_strcpy(doc, root, "target_rel", j.target_rel.c_str());
+    yyjson_mut_obj_add_strcpy(doc, root, "canonical_target_rel", j.canonical_target_rel.c_str());
     yyjson_mut_obj_add_strcpy(doc, root, "staged_rel", j.staged_rel.c_str());
     yyjson_mut_obj_add_strcpy(doc, root, "backup_rel", j.backup_rel.c_str());
     yyjson_mut_obj_add_bool(doc, root, "original_existed", j.original_existed);
@@ -215,9 +217,12 @@ bool read_journal_strict(const std::filesystem::path& jpath,
     }
 
     out.tx_id = get_s("tx_id");
-    out.repo_id = get_s("repo_id");
+    out.package_id = get_s("package_id");
+    out.github_repo_id = get_u("github_repo_id");
+    out.nacp_version = get_s("nacp_version");
     out.repo = get_s("repo");
-    out.target_rel = get_s("target_rel");
+    out.canonical_target_rel = get_s("canonical_target_rel");
+    if (out.canonical_target_rel.empty()) out.canonical_target_rel = get_s("target_rel");
     out.staged_rel = get_s("staged_rel");
     out.backup_rel = get_s("backup_rel");
     yyjson_val* orig_v = yyjson_obj_get(root, "original_existed");
@@ -241,8 +246,10 @@ bool read_journal_strict(const std::filesystem::path& jpath,
         out_error = "Journal contains invalid tx_id";
         return false;
     }
-    if (!is_authorized_v1_nro_target(out.target_rel, self_nro_rel_path)) {
-        out_error = "Journal target_rel is unauthorized or protected: " + out.target_rel;
+    const auto normalized = normalize_sdmc_relative_path(out.canonical_target_rel);
+    if (!normalized || *normalized != out.canonical_target_rel ||
+        !is_authorized_v1_nro_target(out.canonical_target_rel, self_nro_rel_path)) {
+        out_error = "Journal target_rel is unauthorized or protected: " + out.canonical_target_rel;
         return false;
     }
     if (!journal_paths_match_tx(out, out_error)) {
@@ -283,14 +290,17 @@ bool persist_state_record(const TransactionJournal& j,
     }
     state->merge_missing_from(disk);
     InstallationRecord rec;
-    rec.repo_id = j.repo_id;
+    rec.canonical_target_rel = j.canonical_target_rel;
+    rec.package_id = j.package_id;
+    rec.github_repo_id = j.github_repo_id;
+    rec.nacp_version = j.nacp_version;
     rec.repo = j.repo;
-    rec.target_path = j.target_rel;
+    rec.target_path = j.canonical_target_rel;
     rec.release_id = j.release_id;
     rec.release_tag = j.release_tag;
     rec.asset_id = j.asset_id;
     rec.asset_name = j.asset_name;
-    rec.installed_paths = {j.target_rel};
+    rec.installed_paths = {j.canonical_target_rel};
     rec.installed_sha256 = j.staged_sha256;
     rec.installed_at = j.installed_at;
     state->upsert(std::move(rec));
@@ -322,7 +332,7 @@ bool validate_expected_local_before_backup(const ManagedAppStatus& app,
         if (!sha256_file(target_abs, out_orig_hash, out_error)) {
             return false;
         }
-        if (!app.local.disk_sha256.empty() && out_orig_hash != app.local.disk_sha256) {
+        if (out_orig_hash != app.local.disk_sha256) {
             out_error = "Target modified externally since check; refresh and review before updating";
             return false;
         }
@@ -441,13 +451,14 @@ RecoveryOutcome TransactionInstaller::recover_pending_transactions(InstallStateS
         return out;
     }
 
-    const std::filesystem::path target_abs = resolve_sdmc_path(j.target_rel, sdmc_root_);
+    const std::filesystem::path target_abs = resolve_sdmc_path(j.canonical_target_rel, sdmc_root_);
     const std::filesystem::path staged_abs = resolve_sdmc_path(j.staged_rel, sdmc_root_);
     const std::filesystem::path backup_abs =
         j.original_existed ? resolve_sdmc_path(j.backup_rel, sdmc_root_) : std::filesystem::path{};
 
     enum class TargetClass { Absent, Staged, Original, Conflict };
     const auto classify_target = [&]() -> TargetClass {
+        if (!has_safe_sdmc_path(target_abs, sdmc_root_)) return TargetClass::Conflict;
         std::error_code probe_ec;
         if (!std::filesystem::exists(target_abs, probe_ec)) {
             return probe_ec ? TargetClass::Conflict : TargetClass::Absent;
@@ -464,7 +475,7 @@ RecoveryOutcome TransactionInstaller::recover_pending_transactions(InstallStateS
     auto restore_original = [&]() -> bool {
         const TargetClass klass = classify_target();
         if (klass == TargetClass::Conflict) {
-            out.error = "Recovery conflict: " + j.target_rel +
+            out.error = "Recovery conflict: " + j.canonical_target_rel +
                         " matches neither the original nor the staged binary";
             return false;
         }
@@ -555,7 +566,7 @@ RecoveryOutcome TransactionInstaller::recover_pending_transactions(InstallStateS
     if (klass == TargetClass::Conflict) {
         out.status = RecoveryStatus::Failed;
         out.recovery_required = true;
-        out.error = "Recovery conflict: " + j.target_rel +
+        out.error = "Recovery conflict: " + j.canonical_target_rel +
                     " matches neither the original nor the staged binary";
         return out;
     }
@@ -572,7 +583,7 @@ RecoveryOutcome TransactionInstaller::recover_pending_transactions(InstallStateS
             return out;
         }
         out.status = RecoveryStatus::Recovered;
-        out.summary = "Cleaned committed transaction metadata for " + j.target_rel;
+        out.summary = "Cleaned committed transaction metadata for " + j.canonical_target_rel;
         return out;
     }
 
@@ -584,14 +595,14 @@ RecoveryOutcome TransactionInstaller::recover_pending_transactions(InstallStateS
             out.error = "Promoted binary verified, but state save failed: " + state_err;
             return out;
         }
-        out.summary = "Finalized promoted transaction for " + j.target_rel;
+        out.summary = "Finalized promoted transaction for " + j.canonical_target_rel;
     } else {
         if (!restore_original()) {
             out.status = RecoveryStatus::Failed;
             out.recovery_required = true;
             return out;
         }
-        out.summary = "Restored original binary for interrupted transaction of " + j.target_rel;
+        out.summary = "Restored original binary for interrupted transaction of " + j.canonical_target_rel;
     }
     if (!cleanup_recovered()) {
         mark_cleanup_failed();
@@ -619,7 +630,10 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
         return res;
     }
 
-    if (!is_authorized_v1_nro_target(app.local.entry.canonical_target_rel, self_nro_rel_path_)) {
+    const auto& rel = app.local.entry.canonical_target_rel;
+    const auto normalized = normalize_sdmc_relative_path(rel);
+    if (!normalized || *normalized != rel || !is_authorized_v1_nro_target(rel, self_nro_rel_path_) ||
+        !is_eligible_component(rel) || !is_eligible_repo(app.local.entry.repo)) {
         res.error = "Refused unauthorized or protected destination: " + app.local.entry.canonical_target_rel;
         return res;
     }
@@ -816,6 +830,11 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
     bool orig_exists = false;
     std::string orig_sha256;
     std::string val_err;
+    if (!has_safe_sdmc_path(target_abs, sdmc_root_)) {
+        std::filesystem::remove(staged_abs, ec);
+        res.error = "Destination contains a symbolic link or is inaccessible";
+        return res;
+    }
     if (!validate_expected_local_before_backup(app, target_abs, orig_exists, orig_sha256, val_err)) {
         std::filesystem::remove(staged_abs, ec);
         res.error = val_err;
@@ -834,9 +853,11 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
     j.schema_version = kJournalSchemaVersion;
     j.tx_id = tx_id;
     j.phase = JournalPhase::Prepared;
-    j.repo_id = app.local.entry.id;
+    j.package_id = app.local.entry.package_id;
+    j.github_repo_id = app.local.entry.github_repo_id;
+    j.nacp_version = staged_nro.display_version;
     j.repo = app.local.entry.repo;
-    j.target_rel = app.local.entry.canonical_target_rel;
+    j.canonical_target_rel = app.local.entry.canonical_target_rel;
     j.staged_rel = staged_rel;
     j.backup_rel = backup_rel;
     j.original_existed = orig_exists;

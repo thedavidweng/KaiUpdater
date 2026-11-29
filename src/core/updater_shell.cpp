@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <utility>
 
 #include "kaiupdater/ui_layout.hpp"
 
@@ -27,11 +28,15 @@ UiAppRow to_ui_row(const ManagedAppStatus& st, std::shared_ptr<const DecodedIcon
     r.repo = st.local.entry.repo;
     r.target_rel = st.local.entry.canonical_target_rel;
     r.local_version = st.local.effective_local_version;
+    r.installed = st.local.installed;
     if (st.release.has_value()) {
         r.remote_version = st.release->tag_name;
         r.release_notes = st.release->body;
     }
+    if (!st.remote_nacp_version.empty()) r.remote_version = st.remote_nacp_version;
     r.status = st.status;
+    r.catalog_status = st.catalog_status;
+    r.identification_level = st.identification_level;
     r.status_detail = st.status_detail;
     r.freshness = st.freshness;
     r.protected_target = st.protected_target;
@@ -77,13 +82,56 @@ void UpdaterController::set_theme(bool dark) {
     view_.dark_theme = dark;
 }
 
-void UpdaterController::apply_app_update(std::size_t idx, const ManagedAppStatus& st) {
-    if (idx >= raw_apps_.size() || idx >= view_.rows.size()) {
-        return;
+const char* inventory_filter_label(InventoryFilter filter) {
+    switch (filter) {
+    case InventoryFilter::All: return "All";
+    case InventoryFilter::Updates: return "Updates";
+    case InventoryFilter::UpToDate: return "Up to date";
+    case InventoryFilter::Unidentified: return "Unidentified";
+    case InventoryFilter::Count: break;
     }
+    return "";
+}
+
+void UpdaterController::refresh_rows() {
+    const std::string selected_id = view_.selected < view_.rows.size() ? view_.rows[view_.selected].id : "";
+    view_.total_count = raw_apps_.size();
+    view_.update_count = 0;
+    view_.rows.clear();
+    row_indices_.clear();
+    for (std::size_t i = 0; i < raw_apps_.size(); ++i) {
+        const auto& app = raw_apps_[i];
+        const bool update = app.status == UpdateStatus::UpdateAvailable;
+        view_.update_count += update;
+        bool visible = true;
+        switch (view_.active_filter) {
+        case InventoryFilter::Updates: visible = update; break;
+        case InventoryFilter::UpToDate: visible = app.status == UpdateStatus::UpToDate; break;
+        case InventoryFilter::Unidentified: visible = !app.binding || app.identity_conflict || !app.binding->confirmed ||
+            (app.local.installed && !app.local.nro.valid_nacp); break;
+        default: break;
+        }
+        if (visible) {
+            if (app.local.entry.id == selected_id) view_.selected = view_.rows.size();
+            view_.rows.push_back(to_ui_row(app, i < icons_.size() ? icons_[i] : nullptr));
+            row_indices_.push_back(i);
+        }
+    }
+    ensure_selection_visible();
+}
+
+void UpdaterController::set_filter(InventoryFilter filter) {
+    view_.active_filter = filter;
+    view_.selected = 0;
+    view_.scroll_offset = 0;
+    view_.rows.clear();
+    refresh_rows();
+}
+
+void UpdaterController::apply_app_update(std::size_t idx, const ManagedAppStatus& st) {
+    if (idx >= raw_apps_.size()) return;
     raw_apps_[idx] = st;
-    auto old_icon = view_.rows[idx].icon;
-    view_.rows[idx] = to_ui_row(st, std::move(old_icon));
+    refresh_rows();
 }
 
 bool UpdaterController::handle_worker_events() {
@@ -103,21 +151,17 @@ bool UpdaterController::handle_worker_events() {
             }
             if (!ev.ok) {
                 raw_apps_.clear();
+                icons_.clear();
+                refresh_rows();
                 view_.rows.clear();
                 view_.banner = ev.text;
                 view_.selected = 0;
                 view_.scroll_offset = 0;
             } else {
                 raw_apps_ = ev.apps;
-                view_.rows.clear();
-                view_.rows.reserve(ev.apps.size());
-                for (std::size_t i = 0; i < ev.apps.size(); ++i) {
-                    const auto icon = (i < ev.icons.size()) ? ev.icons[i] : nullptr;
-                    view_.rows.push_back(to_ui_row(ev.apps[i], icon));
-                }
-                view_.selected = 0;
-                view_.scroll_offset = 0;
-                view_.banner = ev.text.empty() ? "Press X to check GitHub releases" : ev.text;
+                icons_ = ev.icons;
+                refresh_rows();
+                view_.banner = ev.text.empty() ? "Press X to check for updates" : ev.text;
             }
             if (view_.recovery_required) {
                 view_.modal = ModalKind::Error;
@@ -140,6 +184,11 @@ bool UpdaterController::handle_worker_events() {
 
         case WorkerEvent::Kind::CheckFinished:
             view_.busy = false;
+            if (ev.ok) {
+                raw_apps_ = ev.apps;
+                icons_ = ev.icons;
+                refresh_rows();
+            }
             if (!ev.rate_limit_label.empty()) {
                 view_.rate_limit_label = ev.rate_limit_label;
             }
@@ -182,6 +231,26 @@ bool UpdaterController::handle_worker_events() {
             set_viewport(view_.viewport_w, view_.viewport_h);
             break;
 
+        case WorkerEvent::Kind::SourceChanged:
+            view_.busy = false;
+            view_.recovery_required = ev.recovery_required;
+            view_.banner = ev.text;
+            view_.modal = ev.ok ? ModalKind::None : ModalKind::Error;
+            if (!ev.ok) {
+                view_.modal_title = "Source Action Failed";
+                view_.modal_body = ev.text;
+            }
+            [[fallthrough]];
+        case WorkerEvent::Kind::InventoryChanged:
+            raw_apps_ = ev.apps;
+            icons_ = ev.icons;
+            refresh_rows();
+            break;
+
+        case WorkerEvent::Kind::ReleaseNotesLoaded:
+            if (view_.modal == ModalKind::ReleaseNotes && notes_index_ == ev.index) view_.modal_body = ev.text;
+            break;
+
         case WorkerEvent::Kind::NetworkResetDone:
             if (ev.recovery_required) {
                 view_.recovery_required = true;
@@ -208,93 +277,137 @@ void UpdaterController::ensure_selection_visible() {
     }
 }
 
+void UpdaterController::close_modal() {
+    view_.modal = ModalKind::None;
+    pending_action_ = PendingAction::None;
+    pending_indices_.clear();
+    view_.notes_scroll = 0;
+}
+
+void UpdaterController::open_sources_menu() {
+    view_.modal = ModalKind::SourceMenu;
+    view_.modal_title = "Manage Sources";
+    view_.menu_selected = 0;
+    view_.menu_items = {"Add App from GitHub URL"};
+    if (row_indices_.empty()) return;
+    const auto& app = raw_apps_[row_indices_[view_.selected]];
+    if (!app.protected_target && !app.unauthorized_target) {
+        view_.menu_items.push_back("Bind / Switch Source for Selected App");
+        if (app.binding && app.binding->can_restore_upstream()) view_.menu_items.push_back("Restore Upstream Source");
+    }
+    if (app.release) view_.menu_items.push_back("Release Notes");
+}
+
+void UpdaterController::select_menu_item() {
+    const auto item = view_.menu_items[view_.menu_selected];
+    close_modal();
+    if (item == "Release Notes") {
+        open_notes_modal();
+    } else if (item == "Restore Upstream Source") {
+        view_.busy = true;
+        worker_.start_restore_upstream(row_indices_[view_.selected]);
+    } else {
+        const bool bind = item == "Bind / Switch Source for Selected App";
+        keyboard_bind_index_ = bind ? std::optional(row_indices_[view_.selected]) : std::nullopt;
+        keyboard_request_ = SwkbdRequest{bind ? "Bind / Switch Source" : "Add App from GitHub URL",
+                                        "Enter owner/repo or a GitHub release URL",
+                                        bind ? view_.rows[view_.selected].repo : ""};
+    }
+}
+
+std::optional<SwkbdRequest> UpdaterController::take_keyboard_request() {
+    return std::exchange(keyboard_request_, std::nullopt);
+}
+
+void UpdaterController::on_keyboard_submitted(const SwkbdResult& result) {
+    suppress_until_release_ = true;
+    if (!result.submitted || result.text.empty()) return;
+    view_.busy = true;
+    if (keyboard_bind_index_) {
+        worker_.start_bind_source(*keyboard_bind_index_, result.text);
+    } else {
+        view_.modal = ModalKind::Progress;
+        view_.modal_title = "Looking up GitHub release";
+        view_.modal_body = "Preparing installation";
+        view_.progress_bytes = 0;
+        view_.progress_total = 0;
+        worker_.start_add_app(result.text);
+    }
+}
+
+void UpdaterController::show_source_candidate() {
+    const auto& app = raw_apps_[pending_indices_.front()];
+    const auto& candidate = app.catalog_candidates[candidate_index_];
+    const auto& row = view_.rows[view_.selected];
+    view_.modal_body = "Installed app: " + row.name + " (" +
+        (row.local_version.empty() ? "version unavailable" : row.local_version) + ")\n" +
+        candidate.canonical_repo_url + "\nChannel: " + catalog_channel_label(candidate.channel) +
+        "\n" + app.status_detail;
+    if (app.catalog_candidates.size() > 1) {
+        view_.modal_body += "\nSource " + std::to_string(candidate_index_ + 1) + "/" +
+            std::to_string(app.catalog_candidates.size()) + "   Up / Down to browse all sources";
+        for (const auto& option : app.catalog_candidates) {
+            view_.modal_body += "\n" + option.repo_slug + " (" + catalog_channel_label(option.channel) + ")";
+        }
+    }
+}
+
 void UpdaterController::open_primary_action() {
-    if (view_.rows.empty() || view_.selected >= raw_apps_.size()) {
+    if (row_indices_.empty()) return;
+    const auto index = row_indices_[view_.selected];
+    const auto& app = raw_apps_[index];
+    const auto& row = view_.rows[view_.selected];
+    if (app.catalog_status == CatalogAppStatus::SourceConfirmationRequired && !app.catalog_candidates.empty()) {
+        pending_action_ = PendingAction::ConfirmSource;
+        pending_indices_ = {index};
+        candidate_index_ = 0;
+        view_.notes_scroll = 0;
+        view_.modal = ModalKind::ConfirmAction;
+        view_.modal_title = "Confirm Source";
+        view_.modal_confirm_label = "Confirm Source";
+        view_.modal_focus_confirm = true;
+        show_source_candidate();
+        return;
+    }
+    if (app.status == UpdateStatus::UpToDate) {
+        open_notes_modal();
         return;
     }
     if (view_.recovery_required) {
         view_.modal = ModalKind::Error;
         view_.modal_title = "Recovery Required";
-        view_.modal_body = "Installations are blocked while an unresolved or corrupt transaction "
-                           "journal exists in sdmc:/config/kaiupdater/tmp/.";
+        view_.modal_body = "Installations are blocked while an unresolved transaction journal exists.";
         return;
     }
-
-    const auto& st = raw_apps_[view_.selected];
-    const auto& row = view_.rows[view_.selected];
-
-    if (st.protected_target || st.unauthorized_target ||
-        st.status == UpdateStatus::UnauthorizedTarget) {
+    if (!can_install_app(app)) {
         view_.modal = ModalKind::Error;
-        view_.modal_title = "Blocked Target";
-        view_.modal_body = "Writes to " + row.target_rel + " are blocked in v0.1.0.";
+        view_.modal_title = app_status_label(app);
+        view_.modal_body = app.status_detail;
+        for (const auto& name : app.ambiguous_candidates) view_.modal_body += "\n- " + name;
         return;
     }
 
-    if (st.configured_checksum_missing || st.status == UpdateStatus::MissingChecksumManifest) {
-        view_.modal = ModalKind::Error;
-        view_.modal_title = row.name + " — Missing Checksum";
-        view_.modal_body = st.status_detail;
-        return;
+    pending_action_ = PendingAction::SingleInstall;
+    pending_indices_ = {index};
+    view_.notes_scroll = 0;
+    view_.modal = ModalKind::ConfirmAction;
+    const bool unusual_version = app.status == UpdateStatus::LocalNewer || app.status == UpdateStatus::UnknownVersion;
+    const bool switch_source = app.binding && app.binding->source_switched_pending_install;
+    const bool reinstall = app.status == UpdateStatus::AssetChanged;
+    view_.modal_focus_confirm = !app.explicit_install_confirmation && !unusual_version && !switch_source &&
+                                !reinstall && app.has_cryptographic_verification;
+    view_.modal_confirm_label = switch_source ? "Replace App" :
+        reinstall ? "Reinstall Latest" : unusual_version ? "Overwrite" :
+        app.status == UpdateStatus::NotInstalled ? "Install" : "Update";
+    view_.modal_title = view_.modal_confirm_label + " " + row.name;
+    view_.modal_body = app.status_detail + "\nSource: " + row.repo + "\nTarget: sdmc:/" + row.target_rel +
+                       "\nRelease: " + app.release->tag_name + "\nAsset: " + app.selected_asset->name;
+    if (app.catalog_status == CatalogAppStatus::StaleMetadata ||
+        (app.binding && app.binding->source_kind == SourceKind::CatalogPackage && app.freshness == ReleaseFreshness::StaleCache)) {
+        view_.modal_body += "\nWARNING: Catalog metadata freshness could not be verified.";
     }
-
-    auto verification_note = [&]() -> std::string {
-        if (!st.has_cryptographic_verification) {
-            return "\nWARNING: No cryptographic digest or checksum manifest available for this asset.";
-        }
-        return "\nVerification: SHA-256 digest / checksum manifest";
-    };
-
-    if (st.status == UpdateStatus::UpdateAvailable ||
-        st.status == UpdateStatus::NotInstalled ||
-        st.status == UpdateStatus::AssetChanged) {
-        pending_action_ = PendingAction::SingleInstall;
-        pending_indices_ = {view_.selected};
-        view_.modal = ModalKind::ConfirmAction;
-        view_.modal_focus_confirm =
-            (st.status != UpdateStatus::AssetChanged) && st.has_cryptographic_verification;
-        if (st.status == UpdateStatus::NotInstalled) {
-            view_.modal_title = "Install " + row.name;
-            view_.modal_confirm_label = "Install";
-        } else if (st.status == UpdateStatus::AssetChanged) {
-            view_.modal_title = "Asset Changed: " + row.name;
-            view_.modal_confirm_label = "Reinstall";
-        } else {
-            view_.modal_title = "Update " + row.name;
-            view_.modal_confirm_label = "Update";
-        }
-        view_.modal_body = "Target: sdmc:/" + row.target_rel + "\nRelease: " + row.remote_version +
-                           "\nAsset: " + (st.selected_asset.has_value() ? st.selected_asset->name : "") +
-                           verification_note();
-        return;
-    }
-
-    if (st.status == UpdateStatus::LocalNewer || st.status == UpdateStatus::UnknownVersion) {
-        pending_action_ = PendingAction::SingleInstall;
-        pending_indices_ = {view_.selected};
-        view_.modal = ModalKind::ConfirmAction;
-        view_.modal_focus_confirm = false; // Default focus on Cancel for downgrade/unknown override
-        view_.modal_title = "Confirm Overwrite: " + row.name;
-        view_.modal_confirm_label = "Overwrite";
-        view_.modal_body = st.status_detail + "\nTarget: sdmc:/" + row.target_rel +
-                           "\nRemote: " + row.remote_version + verification_note();
-        return;
-    }
-
-    if (st.status == UpdateStatus::UpToDate) {
-        open_notes_modal();
-        return;
-    }
-
-    view_.modal = ModalKind::Error;
-    view_.modal_title = row.name + " — " + update_status_label(st.status);
-    view_.modal_body = st.status_detail;
-    if (!st.ambiguous_candidates.empty()) {
-        view_.modal_body += "\nMatched assets:";
-        for (const auto& name : st.ambiguous_candidates) {
-            view_.modal_body += "\n - " + name;
-        }
-    }
+    view_.modal_body += app.has_cryptographic_verification ? "\nVerification: SHA-256 digest / checksum manifest" :
+        "\nWARNING: No cryptographic digest or checksum manifest available for this asset.";
 }
 
 void UpdaterController::open_batch_confirm() {
@@ -306,16 +419,25 @@ void UpdaterController::open_batch_confirm() {
         return;
     }
     const auto indices = select_batch_update_indices(raw_apps_);
-    std::size_t unverified_updates = 0;
-    for (const auto& st : raw_apps_) {
-        if (st.status == UpdateStatus::UpdateAvailable && !st.has_cryptographic_verification) {
-            ++unverified_updates;
+    view_.notes_scroll = 0;
+    view_.modal_body = std::to_string(indices.size()) + " eligible apps";
+    for (std::size_t i = 0; i < raw_apps_.size(); ++i) {
+        if (std::binary_search(indices.begin(), indices.end(), i)) continue;
+        const auto& app = raw_apps_[i];
+        std::string reason = app_status_label(app);
+        if (app.binding && app.binding->source_switched_pending_install) reason = "Source replacement requires confirmation";
+        else if (app.status == UpdateStatus::NotInstalled) reason = "Separate installation required";
+        else if (app.status == UpdateStatus::UpdateAvailable) {
+            if (app.catalog_status == CatalogAppStatus::StaleMetadata) reason = "Stale metadata";
+            else if (!app.has_cryptographic_verification) reason = "Unverified asset";
+            else if (!app.auto_batch_eligible) reason = "Manual confirmation required";
         }
+        view_.modal_body += "\n" + app.local.entry.name + ": " + reason;
     }
     if (indices.empty()) {
-        view_.banner = unverified_updates > 0
-            ? ("Skipped " + std::to_string(unverified_updates) + " unverified update(s); confirm individually with A")
-            : "No verified updates eligible for batch update";
+        view_.modal = ModalKind::ReleaseNotes;
+        view_.modal_title = "No Eligible Batch Updates";
+        notes_index_.reset();
         return;
     }
     pending_action_ = PendingAction::BatchInstall;
@@ -324,13 +446,6 @@ void UpdaterController::open_batch_confirm() {
     view_.modal_focus_confirm = true;
     view_.modal_title = "Batch Update (" + std::to_string(indices.size()) + " apps)";
     view_.modal_confirm_label = "Update All";
-    view_.modal_body = "Updates " + std::to_string(indices.size()) +
-                       " verified app(s). LocalNewer, UnknownVersion, AssetChanged, Ambiguous, and "
-                       "unverified entries are skipped.";
-    if (unverified_updates > 0) {
-        view_.modal_body += "\n(" + std::to_string(unverified_updates) +
-                            " unverified update(s) require manual confirmation via A)";
-    }
 }
 
 void UpdaterController::open_notes_modal() {
@@ -341,9 +456,12 @@ void UpdaterController::open_notes_modal() {
     view_.modal = ModalKind::ReleaseNotes;
     view_.notes_scroll = 0;
     view_.modal_title = row.name + (row.remote_version.empty() ? "" : (" " + row.remote_version));
-    view_.modal_body = row.release_notes.empty()
-        ? "No release notes loaded yet. Press X to check GitHub releases."
-        : row.release_notes;
+    notes_index_ = row_indices_[view_.selected];
+    view_.modal_body = row.release_notes;
+    if (view_.modal_body.empty()) {
+        view_.modal_body = "Loading release notes...";
+        worker_.start_release_notes(*notes_index_);
+    }
 }
 
 void UpdaterController::confirm_pending_action() {
@@ -352,6 +470,13 @@ void UpdaterController::confirm_pending_action() {
         return;
     }
     view_.busy = true;
+    if (pending_action_ == PendingAction::ConfirmSource) {
+        const auto index = pending_indices_.front();
+        const auto package_id = raw_apps_[index].catalog_candidates[candidate_index_].package_id;
+        close_modal();
+        worker_.start_confirm_source(index, package_id);
+        return;
+    }
     view_.modal = ModalKind::Progress;
     view_.progress_bytes = 0;
     view_.progress_total = 0;
@@ -359,7 +484,8 @@ void UpdaterController::confirm_pending_action() {
     view_.progress_steps = pending_indices_.size();
     view_.modal_title = "Preparing download...";
     view_.modal_body = "Starting staged transfer";
-    worker_.start_install_indices(pending_indices_);
+    if (pending_action_ == PendingAction::BatchInstall) worker_.start_batch_install(pending_indices_);
+    else worker_.start_install_indices(pending_indices_);
     pending_action_ = PendingAction::None;
     pending_indices_.clear();
 }
@@ -370,7 +496,7 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
 
     const bool any_held = input.up_held || input.down_held || input.left_held || input.right_held ||
                           input.a_held || input.b_held || input.x_held || input.y_held ||
-                          input.l_held || input.r_held || input.plus_held || input.touch.active;
+                          input.l_held || input.r_held || input.minus_held || input.plus_held || input.touch.active;
     if (input.boundary_reset) {
         suppress_until_release_ = true;
     } else if (suppress_until_release_ && !any_held) {
@@ -383,6 +509,7 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
         return fire;
     };
 
+    const bool minus_down = edge(input.minus_held, prev_minus_);
     const bool plus_down = edge(input.plus_held, prev_plus_);
     const bool a_down = edge(input.a_held, prev_a_);
     const bool b_down = edge(input.b_held, prev_b_);
@@ -431,36 +558,53 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
             }
             return dirty;
         }
+        const UiLayout layout = compute_ui_layout(view_.viewport_w, view_.viewport_h);
+        if (view_.modal == ModalKind::SourceMenu) {
+            const auto count = view_.menu_items.size();
+            if (up_step || down_step) {
+                view_.menu_selected = (view_.menu_selected + (up_step ? count - 1 : 1)) % count;
+                dirty = true;
+            }
+            if (b_down || minus_down || (touch_tap && layout.modal_close_btn.contains(tap_x, tap_y))) {
+                close_modal();
+                return true;
+            }
+            if (a_down) {
+                select_menu_item();
+                return true;
+            }
+            for (std::size_t i = 0; touch_tap && i < count; ++i) {
+                if (layout.source_menu_item_rect(i).contains(tap_x, tap_y)) {
+                    view_.menu_selected = i;
+                    select_menu_item();
+                    return true;
+                }
+            }
+            return dirty;
+        }
         if (view_.modal == ModalKind::ConfirmAction) {
+            if (up_step || down_step) {
+                if (pending_action_ == PendingAction::ConfirmSource) {
+                    const auto count = raw_apps_[pending_indices_.front()].catalog_candidates.size();
+                    candidate_index_ = (candidate_index_ + (up_step ? count - 1 : 1)) % count;
+                    show_source_candidate();
+                } else {
+                    view_.notes_scroll = std::max(0, view_.notes_scroll + (up_step ? -1 : 1));
+                }
+                dirty = true;
+            }
             if (left_down || right_down) {
                 view_.modal_focus_confirm = !view_.modal_focus_confirm;
                 dirty = true;
             }
-            if (b_down) {
-                view_.modal = ModalKind::None;
-                pending_action_ = PendingAction::None;
-                pending_indices_.clear();
-                dirty = true;
-            } else if (a_down) {
-                if (view_.modal_focus_confirm) {
-                    confirm_pending_action();
-                } else {
-                    view_.modal = ModalKind::None;
-                    pending_action_ = PendingAction::None;
-                    pending_indices_.clear();
-                }
-                dirty = true;
-            } else if (touch_tap) {
-                const UiLayout layout = compute_ui_layout(view_.viewport_w, view_.viewport_h);
-                if (layout.modal_confirm_btn.contains(tap_x, tap_y)) {
-                    confirm_pending_action();
-                    dirty = true;
-                } else if (layout.modal_cancel_btn.contains(tap_x, tap_y)) {
-                    view_.modal = ModalKind::None;
-                    pending_action_ = PendingAction::None;
-                    pending_indices_.clear();
-                    dirty = true;
-                }
+            if ((a_down && view_.modal_focus_confirm) ||
+                (touch_tap && layout.modal_confirm_btn.contains(tap_x, tap_y))) {
+                confirm_pending_action();
+                return true;
+            }
+            if (b_down || a_down || (touch_tap && layout.modal_cancel_btn.contains(tap_x, tap_y))) {
+                close_modal();
+                return true;
             }
             return dirty;
         }
@@ -488,6 +632,22 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
             dirty = true;
         }
         return dirty;
+    }
+
+    const int filter_count = static_cast<int>(InventoryFilter::Count);
+    if (l_down || r_down) {
+        const int active = static_cast<int>(view_.active_filter);
+        set_filter(static_cast<InventoryFilter>((active + (l_down ? filter_count - 1 : 1)) % filter_count));
+        return true;
+    }
+    if (touch_tap) {
+        const auto layout = compute_ui_layout(view_.viewport_w, view_.viewport_h);
+        for (int i = 0; i < filter_count; ++i) {
+            if (layout.filter_rect(i).contains(tap_x, tap_y)) {
+                set_filter(static_cast<InventoryFilter>(i));
+                return true;
+            }
+        }
     }
 
     // Main list interactions
@@ -519,8 +679,8 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
         } else if (a_down) {
             open_primary_action();
             dirty = true;
-        } else if (l_down || r_down) {
-            open_notes_modal();
+        } else if (minus_down) {
+            open_sources_menu();
             dirty = true;
         }
     } else if (b_down) {
@@ -646,9 +806,13 @@ ShellOutcome AppShell::run() {
         }
 
         bool exit_req = false;
-        const bool dirty = controller.step(snap, exit_req);
+        bool dirty = controller.step(snap, exit_req);
         if (exit_req) {
             return ShellOutcome{ShellExitReason::UserPlus, {}, 0};
+        }
+        if (const auto request = controller.take_keyboard_request()) {
+            controller.on_keyboard_submitted(platform_.prompt_software_keyboard(*request));
+            dirty = true;
         }
         if (dirty || resized) {
             platform_.render(controller.view());
