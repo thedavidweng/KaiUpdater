@@ -395,7 +395,7 @@ void UpdaterController::request_source_keyboard(bool bind) {
     keyboard_bind_index_ = bind ? std::optional(row_indices_[view_.selected]) : std::nullopt;
     keyboard_request_ = SwkbdRequest{bind ? "Bind / Switch Source" : "Add App from GitHub URL",
                                      "Enter owner/repo or a GitHub release URL",
-                                     bind ? view_.rows[view_.selected].repo : ""};
+                                     bind ? view_.rows[view_.selected].repo : "https://github.com/"};
 }
 
 void UpdaterController::render_diagnostics_modal() {

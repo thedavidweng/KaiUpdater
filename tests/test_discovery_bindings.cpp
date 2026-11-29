@@ -745,6 +745,7 @@ public:
 
     SwkbdResult prompt_software_keyboard(const SwkbdRequest& request) override {
         assert(request.header_text == "Add App from GitHub URL" && request.max_len == 256);
+        assert(request.initial_text == "https://github.com/");
         prompted = true;
         return {true, input};
     }
@@ -800,6 +801,7 @@ void test_keyboard_add_app() {
     exercise("https://github.com/team/custom", false, true, "https://api.github.com/repos/team/custom/releases/latest");
     exercise("https://github.com/team/custom/releases/tag/release/2", false, true,
              "https://api.github.com/repos/team/custom/releases/tags/release%2F2");
+    exercise("https://github.com/", false, false);
     exercise("ouncebrew/kaihen", false, false);
     exercise("https://github.com/NerdsMcGee/kaihen-ftpd-plugin", false, false);
 }
