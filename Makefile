@@ -61,7 +61,7 @@ host-test-native: nro-inspect
 	@pids=""; for test_src in $(TEST_SRCS); do \
 		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp); \
 		echo "[host-test] Building $$bin"; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs/*.o $(YYJSON_OBJ) -pthread -o $$bin & pids="$$pids $$!"; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs/*.o $(YYJSON_OBJ) -lz -pthread -o $$bin & pids="$$pids $$!"; \
 	done; for p in $$pids; do wait $$p || exit 1; done
 	@for test_src in $(TEST_SRCS); do \
 		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp); \
@@ -80,7 +80,7 @@ host-test-sanitizers:
 	@pids=""; for test_src in $(TEST_SRCS); do \
 		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp)_asan; \
 		echo "[asan+ubsan] Building $$bin"; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs_asan/*.o $(HOST_BUILD)/yyjson_asan.o -pthread -o $$bin & pids="$$pids $$!"; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs_asan/*.o $(HOST_BUILD)/yyjson_asan.o -lz -pthread -o $$bin & pids="$$pids $$!"; \
 	done; for p in $$pids; do wait $$p || exit 1; done
 	@for test_src in $(TEST_SRCS); do \
 		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp)_asan; \
@@ -96,7 +96,7 @@ host-test-sanitizers:
 		if [ -f "$$test_src" ]; then \
 			bin=$(HOST_BUILD)/$$(basename $$test_src .cpp)_tsan; \
 			echo "[tsan] Building & Running $$bin"; \
-			$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs_tsan/*.o $(HOST_BUILD)/yyjson_tsan.o -pthread -o $$bin || exit 1; \
+			$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs_tsan/*.o $(HOST_BUILD)/yyjson_tsan.o -lz -pthread -o $$bin || exit 1; \
 			$$bin || exit 1; \
 		fi; \
 	done

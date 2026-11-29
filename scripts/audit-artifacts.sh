@@ -105,6 +105,8 @@ else:
     for root, dirs, filenames in os.walk("."):
         dirs[:] = [d for d in dirs if d not in (".git", "build", "build-host", "dist")]
         for fn in filenames:
+            if fn == ".git":
+                continue
             paths.append(os.path.join(root, fn))
 
 for path in paths:
