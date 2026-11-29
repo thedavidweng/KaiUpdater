@@ -13,6 +13,13 @@ namespace kaiupdater {
 
 namespace {
 
+const char* curl_error_message(CURLcode code) {
+    if (code == CURLE_PEER_FAILED_VERIFICATION) {
+        return "HTTPS certificate verification failed. Check the console's date and time.";
+    }
+    return curl_easy_strerror(code);
+}
+
 void curl_lock_cb(CURL*, curl_lock_data data, curl_lock_access, void* userptr) {
     auto* locks = static_cast<std::recursive_mutex*>(userptr);
     locks[data].lock();
@@ -255,7 +262,7 @@ HttpResponse CurlHttpClient::get(const HttpRequest& req, const std::atomic<bool>
     if (rc != CURLE_OK) {
         resp.status_code = 0;
         resp.body.clear();
-        resp.error = curl_easy_strerror(rc);
+        resp.error = curl_error_message(rc);
         return resp;
     }
     return resp;
@@ -332,7 +339,7 @@ bool CurlHttpClient::download_to_file(const HttpRequest& req,
     }
     if (rc != CURLE_OK) {
         std::filesystem::remove(dest_part_path, ec);
-        out_response.error = curl_easy_strerror(rc);
+        out_response.error = curl_error_message(rc);
         return false;
     }
     return true;

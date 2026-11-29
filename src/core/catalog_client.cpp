@@ -608,6 +608,13 @@ CatalogRefreshResult CatalogClient::refresh_catalog(const std::atomic<bool>* can
         return {CatalogRefreshStatus::HttpError, "Unexpected catalog HTTP status " + std::to_string(response.status_code)};
     }
 
+    const auto server_date = parse_http_date_epoch(response.header_value("Date"));
+    const auto sync_clock = [&] {
+        if (server_date && snapshot_ && (*server_date >= snapshot_->generated_at_epoch ||
+                snapshot_->generated_at_epoch - *server_date <= kMaxClockSkewToleranceSec)) {
+            clock_sync_ = ClockSync{*server_date, monotonic_clock_()};
+        }
+    };
     if (updated) {
         CatalogSnapshot candidate;
         std::string error;
@@ -618,6 +625,7 @@ CatalogRefreshResult CatalogClient::refresh_catalog(const std::atomic<bool>* can
             return {CatalogRefreshStatus::ValidationFailed, std::move(error)};
         }
         if (snapshot_ && candidate.generated_at_epoch < snapshot_->generated_at_epoch) {
+            sync_clock();
             return {CatalogRefreshStatus::ValidationFailed, "Online catalog is older than the active snapshot"};
         }
         snapshot_ = std::move(candidate);
@@ -626,11 +634,7 @@ CatalogRefreshResult CatalogClient::refresh_catalog(const std::atomic<bool>* can
         etag_.clear();
     }
 
-    const auto server_date = parse_http_date_epoch(response.header_value("Date"));
-    if (server_date && (*server_date >= snapshot_->generated_at_epoch ||
-                        snapshot_->generated_at_epoch - *server_date <= kMaxClockSkewToleranceSec)) {
-        clock_sync_ = ClockSync{*server_date, monotonic_clock_()};
-    }
+    sync_clock();
     auto response_etag = response.header_value("ETag");
     if (updated) {
         std::string error;

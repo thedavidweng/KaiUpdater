@@ -20,6 +20,6 @@ C3-C5 build `make nro-inspect`, the single authoritative C++ NRO parser CLI, and
 
 ## Client and trust
 
-C6 selects online-refreshed, cached SD, then embedded `bin2s` snapshots. Conditional HTTPS requests use `ETag`, and the final response's `Date` from either 200 or 304 establishes `server_now`. Automatic batch updates require both catalog `generated_at` and each package `last_verified_at` to be no more than 72 hours old relative to that clock. If freshness cannot be established, disable automatic batch updates; repeated failures do not extend it. Refresh roughly every six hours.
+C6 selects online-refreshed, cached SD, then embedded `bin2s` snapshots. Conditional HTTPS requests use `ETag`, and the final response's `Date` from either 200 or 304 establishes `server_now`. A valid older catalog can supply the clock sample while the active snapshot and its cache metadata are retained. Automatic batch updates require both catalog `generated_at` and each package `last_verified_at` to be no more than 72 hours old relative to that clock. If freshness cannot be established, disable automatic batch updates; repeated failures do not extend it. Refresh roughly every six hours.
 
 V1 relies on a fixed official HTTPS origin, strict TLS, schema and URL validation, local artifact SHA-256, and recoverable transactions. These do not independently protect against compromise of the catalog publisher's repository or Pages site. Detached Ed25519 signing is not a v1 blocker unless a low-overhead solution without custom cryptography fits cleanly.

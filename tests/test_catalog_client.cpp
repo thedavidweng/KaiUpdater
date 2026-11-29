@@ -202,18 +202,25 @@ void test_snapshot_precedence(const std::filesystem::path& build_dir) {
     assert(std::filesystem::exists(cache) && !std::filesystem::exists(temp.path / "catalog_v1.json.tmp"));
     assert(http.requests.empty());
 
-    http.responses.push_back(response(200, catalog_json(kOneHourOld, kOneHourOld)));
+    const auto newest_bytes = catalog_json(kOneHourOld, kOneHourOld, k73HoursOld);
+    http.responses.push_back(response(200, newest_bytes, kDate, "\"newest\""));
     assert(client.refresh_catalog().status == CatalogRefreshStatus::Updated);
     assert(client.load_best_available_snapshot());
     assert(client.snapshot_source() == CatalogSnapshotSource::Online);
     assert(client.is_catalog_fresh_for_batch());
     assert(http.requests.size() == 1 && http.requests[0].url == kOfficialCatalogUrl);
 
-    http.responses.push_back(response(200, catalog_json(k71HoursOld, k71HoursOld)));
+    const auto newest_meta = read_text(temp.path / "catalog_meta.json");
+    http.responses.push_back(response(200, catalog_json(k71HoursOld, k71HoursOld), kDate, "\"older\""));
     assert(client.refresh_catalog().status == CatalogRefreshStatus::ValidationFailed);
     std::uint64_t newest = 0;
     assert(parse_rfc3339_utc_epoch(kOneHourOld, newest));
     assert(client.snapshot()->generated_at_epoch == newest);
+    assert(client.is_catalog_fresh_for_batch());
+    assert(client.is_package_fresh_for_batch(client.snapshot()->packages.front()));
+    assert(!client.is_package_fresh_for_batch(client.snapshot()->packages.back()));
+    assert(read_text(cache) == newest_bytes);
+    assert(read_text(temp.path / "catalog_meta.json") == newest_meta);
 }
 
 void test_conditional_refresh(const std::filesystem::path& build_dir) {
