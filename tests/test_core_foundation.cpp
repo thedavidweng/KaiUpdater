@@ -251,6 +251,7 @@ void test_nro_parser() {
 }
 
 void test_version() {
+    using kaiupdater::CatalogAppStatus;
     using kaiupdater::VersionComparison;
     assert(kaiupdater::compare_versions("0.2.5", "v0.2.6") == VersionComparison::RemoteNewer);
     assert(kaiupdater::compare_versions("1.6.2", "v1.6.2-ns2") == VersionComparison::Equal);
@@ -260,6 +261,153 @@ void test_version() {
     assert(kaiupdater::compare_versions("1.0.0-beta.2-ns2", "v1.0.0-beta.10") == VersionComparison::RemoteNewer);
     assert(kaiupdater::compare_versions("nightly", "v1.0.0") == VersionComparison::Unknown);
     assert(kaiupdater::compare_versions("1.0.0", "20261127") == VersionComparison::Unknown);
+
+    // Strict SemVer prerelease order, then the matching stable release.
+    assert(kaiupdater::compare_versions("1.0.0-alpha", "1.0.0-alpha.1") == VersionComparison::RemoteNewer);
+    assert(kaiupdater::compare_versions("1.0.0-alpha.1", "1.0.0-beta.2") == VersionComparison::RemoteNewer);
+    assert(kaiupdater::compare_versions("1.0.0-beta.2", "1.0.0-rc.1") == VersionComparison::RemoteNewer);
+    assert(kaiupdater::compare_versions("1.0.0-rc.1", "1.0.0") == VersionComparison::RemoteNewer);
+    assert(kaiupdater::compare_versions("1.2", "1.2.1") == VersionComparison::RemoteNewer);
+    assert(kaiupdater::parse_semver("1.0.0-alpha.1").has_value());
+    assert(kaiupdater::parse_semver("1.2.3.4") == std::nullopt);
+    assert(kaiupdater::parse_semver("20261128").has_value() == false);
+
+    // Pure numeric dotted versions: numeric (not lexical) order, trailing .0 equal.
+    assert(kaiupdater::compare_versions("1.9", "1.10") == VersionComparison::RemoteNewer);
+    assert(kaiupdater::compare_versions("1.9.0", "1.10.0") == VersionComparison::RemoteNewer);
+    assert(kaiupdater::compare_versions("1.2", "1.2.0") == VersionComparison::Equal);
+    assert(kaiupdater::compare_versions("1.2.3.4", "1.2.3.10") == VersionComparison::RemoteNewer);
+    assert(kaiupdater::compare_versions("1.2.3.4", "1.2.3") == VersionComparison::LocalNewer);
+    assert(kaiupdater::compare_versions("0.10.2", "0.9.9") == VersionComparison::LocalNewer);
+    assert(kaiupdater::compare_versions("1.2.0-beta.1", "1.2.0") == VersionComparison::RemoteNewer);
+    assert(kaiupdater::compare_versions("1.2.0.1", "1.2.0") == VersionComparison::LocalNewer);
+
+    // Validated calendar dates. A missing revision is 0, so the day's first
+    // release is older than hotfix .1. Invalid dates stay unparsed.
+    assert(kaiupdater::compare_versions("20261117", "20261117.1") == VersionComparison::RemoteNewer);
+    assert(kaiupdater::compare_versions("20261117.1", "20261128") == VersionComparison::RemoteNewer);
+    assert(kaiupdater::compare_versions("20261128", "20261128.1") == VersionComparison::RemoteNewer);
+    assert(kaiupdater::compare_versions("20261128.1", "20261128.2") == VersionComparison::RemoteNewer);
+    assert(kaiupdater::compare_versions("20261128", "20261128.0") == VersionComparison::Equal);
+    assert(kaiupdater::compare_versions("20240229", "20240229.1") == VersionComparison::RemoteNewer);
+    assert(kaiupdater::compare_versions("20260229", "20260301") == VersionComparison::Unknown);
+    assert(kaiupdater::compare_versions("20261301", "20261128") == VersionComparison::Unknown);
+    assert(kaiupdater::compare_versions("12345678", "20261128") == VersionComparison::Unknown);
+
+    assert(kaiupdater::normalize_version_string("  v1.0.5-Ounce ") == "1.0.5");
+    assert(kaiupdater::normalize_version_string("v20261128.1+switch2") == "20261128.1");
+    assert(kaiupdater::compare_versions("v1.0.5-Ounce", "1.0.5") == VersionComparison::Equal);
+    assert(kaiupdater::compare_versions("v20261128.1+switch2", "20261128.1") == VersionComparison::Equal);
+    assert(kaiupdater::normalize_version_string("v5.3.0-switch2-1") == "5.3.0-switch2-1");
+    assert(kaiupdater::normalize_version_string("v1.6.2-ns2") == "1.6.2");
+    assert(kaiupdater::normalize_version_string("1.2.0_switch2") == "1.2.0");
+
+    // Incompatible families and free-form tags are never ordered.
+    assert(kaiupdater::compare_versions("1.2.0", "20261128") == VersionComparison::Unknown);
+    assert(kaiupdater::compare_versions("20261128", "nightly") == VersionComparison::Unknown);
+    assert(kaiupdater::compare_versions("bad_apple_ounce", "latest") == VersionComparison::Unknown);
+    assert(kaiupdater::compare_versions("a1b2c3d", "1.0.0") == VersionComparison::Unknown);
+    assert(kaiupdater::compare_versions("", "1.0.0") == VersionComparison::Unknown);
+    assert(kaiupdater::compare_versions("1.3.0", "1.2.0") == VersionComparison::LocalNewer);
+
+    constexpr const char* kLocalHash =
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    constexpr const char* kRemoteHash =
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+    kaiupdater::VersionBuildInput same;
+    same.local_nacp_version = "1.2.0";
+    same.remote_nacp_version = "1.2.0";
+    same.local_nro_sha256 = kLocalHash;
+    same.remote_nro_sha256 = "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD";
+    const auto up_to_date = kaiupdater::evaluate_version_and_build(same);
+    assert(up_to_date.version_cmp == VersionComparison::Equal);
+    assert(up_to_date.status == CatalogAppStatus::UpToDate);
+    assert(up_to_date.reinstall_latest_available);
+    assert(!up_to_date.auto_batch_eligible);
+    assert(!up_to_date.used_unreliable_tag_hint);
+
+    same.remote_nro_sha256 = kRemoteHash;
+    const auto replaced = kaiupdater::evaluate_version_and_build(same);
+    assert(replaced.status == CatalogAppStatus::DifferentBuildReplacedAsset);
+    assert(replaced.reinstall_latest_available);
+    assert(!replaced.auto_batch_eligible);
+
+    kaiupdater::VersionBuildInput nightly_roll;
+    nightly_roll.local_nacp_version = "0.1.0";
+    nightly_roll.remote_nacp_version = "0.1.0";
+    nightly_roll.local_nro_sha256 = kLocalHash;
+    nightly_roll.remote_nro_sha256 = kRemoteHash;
+    const auto rolling = kaiupdater::evaluate_version_and_build(nightly_roll);
+    assert(rolling.status == CatalogAppStatus::DifferentBuildReplacedAsset);
+    assert(rolling.reinstall_latest_available);
+    assert(!rolling.auto_batch_eligible);
+
+    kaiupdater::VersionBuildInput newer;
+    newer.local_nacp_version = "1.1.0";
+    newer.remote_nacp_version = "1.2.0";
+    const auto update = kaiupdater::evaluate_version_and_build(newer);
+    assert(update.version_cmp == VersionComparison::RemoteNewer);
+    assert(update.status == CatalogAppStatus::UpdateAvailable);
+    assert(update.auto_batch_eligible);
+    assert(!update.reinstall_latest_available);
+
+    newer.local_nacp_version = "20261127.1";
+    newer.remote_nacp_version = "20261128.1";
+    const auto calendar_update = kaiupdater::evaluate_version_and_build(newer);
+    assert(calendar_update.status == CatalogAppStatus::UpdateAvailable);
+    assert(calendar_update.auto_batch_eligible);
+
+    kaiupdater::VersionBuildInput local_ahead;
+    local_ahead.local_nacp_version = "1.3.0";
+    local_ahead.remote_nacp_version = "1.2.0";
+    const auto installed_newer = kaiupdater::evaluate_version_and_build(local_ahead);
+    assert(installed_newer.status == CatalogAppStatus::InstalledNewer);
+    assert(!installed_newer.auto_batch_eligible);
+    assert(!installed_newer.reinstall_latest_available);
+
+    kaiupdater::VersionBuildInput tag_only;
+    tag_only.local_nacp_version = "1.0.0";
+    tag_only.fallback_remote_tag = "v1.1.0-ns2";
+    tag_only.allow_tag_fallback = true;
+    const auto hint = kaiupdater::evaluate_version_and_build(tag_only);
+    assert(hint.used_unreliable_tag_hint);
+    assert(hint.status == CatalogAppStatus::UpdateAvailable);
+    assert(!hint.auto_batch_eligible);
+
+    tag_only.allow_tag_fallback = false;
+    const auto no_hint = kaiupdater::evaluate_version_and_build(tag_only);
+    assert(!no_hint.used_unreliable_tag_hint);
+    assert(no_hint.status == CatalogAppStatus::VersionOrderUnknown);
+    assert(!no_hint.reinstall_latest_available);
+
+    kaiupdater::VersionBuildInput crossed;
+    crossed.local_nacp_version = "1.2.0";
+    crossed.remote_nacp_version = "20261128";
+    const auto unknown_order = kaiupdater::evaluate_version_and_build(crossed);
+    assert(unknown_order.version_cmp == VersionComparison::Unknown);
+    assert(unknown_order.status == CatalogAppStatus::VersionOrderUnknown);
+    assert(unknown_order.reinstall_latest_available);
+    assert(!unknown_order.auto_batch_eligible);
+
+    assert(std::strcmp(kaiupdater::catalog_app_status_label(CatalogAppStatus::UpdateAvailable),
+                       "Update available") == 0);
+    assert(std::strcmp(kaiupdater::catalog_app_status_label(CatalogAppStatus::UpToDate),
+                       "Up to date") == 0);
+    assert(std::strcmp(kaiupdater::catalog_app_status_label(CatalogAppStatus::InstalledNewer),
+                       "Installed newer") == 0);
+    assert(std::strcmp(kaiupdater::catalog_app_status_label(CatalogAppStatus::DifferentBuildReplacedAsset),
+                       "Different build / replaced asset") == 0);
+    assert(std::strcmp(kaiupdater::catalog_app_status_label(CatalogAppStatus::VersionOrderUnknown),
+                       "Version order unknown") == 0);
+    assert(std::strcmp(kaiupdater::catalog_app_status_label(CatalogAppStatus::SourceConfirmationRequired),
+                       "Source confirmation required") == 0);
+    assert(std::strcmp(kaiupdater::catalog_app_status_label(CatalogAppStatus::UnsupportedPackageOrAsset),
+                       "Unsupported package/asset") == 0);
+    assert(std::strcmp(kaiupdater::catalog_app_status_label(CatalogAppStatus::StaleMetadata),
+                       "Stale metadata") == 0);
+    assert(std::strcmp(kaiupdater::catalog_app_status_label(CatalogAppStatus::UpdateCheckFailed),
+                       "Update check failed") == 0);
 }
 
 } // namespace
