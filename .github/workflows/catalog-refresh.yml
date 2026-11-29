@@ -62,6 +62,10 @@ jobs:
         with:
           path: dist/pages
 
+      - name: Allow GitHub Actions artifact index to settle before Pages deployment
+        if: github.ref == 'refs/heads/main'
+        run: sleep 5
+
       - uses: actions/deploy-pages@v4
         if: github.ref == 'refs/heads/main'
         id: deployment
