@@ -79,7 +79,7 @@ Key decisions are recorded in [`docs/adr/`](adr/):
 
 ## Binary footprint
 
-Measured `KaiUpdater.nro` sizes inside `kaiupdater-toolchain:20261127` (`elf2nro`, same NACP and icon), from [`ADR 0002`](adr/0002-dependencies-networking-json-crypto.md):
+Measured `KaiUpdater.nro` sizes inside `kaiupdater-toolchain:20261127` (`elf2nro`, same NACP and icon), from historical build audits and the [ZIP dependency evaluation](zip-dependency-evaluation.md):
 
 | Build | Size |
 |---|---|
@@ -87,8 +87,9 @@ Measured `KaiUpdater.nro` sizes inside `kaiupdater-toolchain:20261127` (`elf2nro
 | With embedded `v1/catalog.json` (`16,418` bytes) + Contract 1 `switch-zlib` extractor (`+16,384` bytes) | `4,121,391` bytes |
 | Full `C1-C10` + `C12` NRO (10-package catalog, `16,418` bytes) | `4,322,095` bytes |
 | Remediated `C1-C10` + `C12` NRO (expanded 62-package embedded catalog, `80,941` bytes) | `4,408,111` bytes (about 4.20 MiB) |
+| Same catalog with libzip Contract 1 reader | `4,518,703` bytes (108 KiB more) |
 
-`switch-libarchive` was measured at `+311,296` bytes and rejected. Contract 1 only needs Store and Deflate, which `switch-zlib` already links.
+Contract 1 now uses libzip for ZIP and ZIP64 validation and streams Store and Deflate through the existing `switch-zlib`. Physical Switch 2 ZIP installation remains part of the device acceptance gates.
 
 ## Audited Platform & Filesystem Semantics
 

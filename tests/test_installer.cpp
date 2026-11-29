@@ -1039,6 +1039,10 @@ void test_single_nro_zip_contract() {
         const auto res = installer.install_nro(
             status, gh, kaiupdater::AppConfig{}, state, state_path, nullptr, nullptr, 4000);
         assert(!res.ok);
+        if (res.error.find(needle) == std::string::npos) {
+            std::fprintf(stderr, "Expected ZIP error containing '%s', got '%s'\n",
+                         needle.c_str(), res.error.c_str());
+        }
         assert(res.error.find(needle) != std::string::npos);
         assert(disk_hash(target_abs) == old_hash);
         assert(!std::filesystem::exists(installer.journal_path()));
@@ -1168,7 +1172,7 @@ void test_single_nro_zip_contract() {
 
     // Encrypted flag is rejected before extraction.
     {
-        ZipMember locked = stored_member("switch/akira.nro", nro);
+        ZipMember locked = deflated_member("switch/akira.nro", nro);
         locked.flags = 1;
         expect_reject(build_zip({locked}), "", "", "Encrypted");
     }
@@ -1236,6 +1240,14 @@ void test_malformed_zip_corpus() {
     expect_ok(valid_deflate);
 
     std::vector<std::vector<std::uint8_t>> malformed;
+    std::vector<ZipMember> members{stored_member("switch/app.nro", nro)};
+    for (std::size_t i = 1; i < kaiupdater::ZipExtractLimits{}.max_entries; ++i) {
+        members.push_back(stored_member("dir" + std::to_string(i) + "/", {}));
+    }
+    expect_ok(build_zip(members));
+    members.push_back(stored_member("extra/", {}));
+    malformed.push_back(build_zip(members));
+
     // 1. Empty and sub-EOCD truncated buffers
     malformed.push_back({});
     malformed.push_back({0x50, 0x4b, 0x05, 0x06});
@@ -1341,7 +1353,7 @@ void test_malformed_zip_corpus() {
         malformed.push_back(std::move(z));
     }
 
-    // 7. LFH vs CD differentials: method mismatch, name mismatch, CRC mismatch, LFH offset inside CD
+    // 7. Local vs central method, name, CRC and interpretation flags, plus an invalid offset.
     {
         auto z = valid_store;
         z[8] = 8; // LFH claims deflate while CD claims store
@@ -1355,6 +1367,11 @@ void test_malformed_zip_corpus() {
     {
         auto z = valid_store;
         z[14] ^= 0xFFu; // LFH CRC differs from CD CRC while bit 3 is clear
+        malformed.push_back(std::move(z));
+    }
+    for (std::uint8_t flag : {0x01, 0x08, 0x40}) {
+        auto z = valid_store;
+        z[6] ^= flag;
         malformed.push_back(std::move(z));
     }
     {
@@ -1393,6 +1410,8 @@ void test_malformed_zip_corpus() {
     malformed.push_back(build_zip({stored_member("kaihen/bin/hen/main.nro", nro)}));
     malformed.push_back(build_zip({stored_member("switch/ evil\x7f.nro", nro)}));
     malformed.push_back(build_zip({stored_member("C:switch/app.nro", nro)}));
+    malformed.push_back(build_zip({stored_member(std::string("switch/app.nro\0suffix", 21), nro)}));
+    malformed.push_back(build_zip({stored_member("switch/\xff.nro", nro)}));
 
     // 11. Special Unix file types (FIFO, char device, socket)
     for (std::uint32_t mode : {0010000u, 0020000u, 0060000u, 0140000u}) {

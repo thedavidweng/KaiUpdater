@@ -25,13 +25,13 @@ jobs:
       - name: Run native host tests and verify nro-inspect
         run: make host-test-native
 
+      - name: Run ASan, UBSan, and TSan host checks
+        run: make host-test-sanitizers
+
       - name: Validate catalog schema, registry, and Python unit tests
         run: |
           python3 -m tools.catalog.schema_validator --check-repo-files --catalog catalog/v1/catalog.json
           python3 -m unittest discover -s tests -p 'test_*.py' -v
-
-      - name: Run ASan, UBSan, and TSan host checks
-        run: make host-test-sanitizers
 
       - name: Cross-check SHA-256 against Python hashlib and OpenSSL
         run: python3 tests/verify_sha256.py

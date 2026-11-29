@@ -87,6 +87,9 @@ Protected components (`kaiHEN`, `hbmenu`, `hbloader`), background plugins, `.nso
 
 Host tests run without Docker, and the Switch 2 NRO builds reproducibly via the pinned `Dockerfile` (`devkitpro/devkita64:20260219` + `[ounce]` `libounce`):
 
+
+Native host tests require CMake and zlib development headers. The pinned libzip source ships with the repository and builds offline. See the [ZIP dependency evaluation](docs/zip-dependency-evaluation.md) for its build and update procedure.
+
 ```sh
 make host-test             # Deterministic host unit tests
 make nro-inspect           # Host NRO inspection CLI

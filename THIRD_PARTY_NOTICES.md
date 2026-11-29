@@ -47,12 +47,14 @@ from GPL-licensed repositories:
   toolchain container for SDK parity, not linked by `KaiUpdater.nro`; C10 plans read-only status linkage).
 
 `switch-libarchive` (`3.7.2-7`, BSD-2-Clause) is installed but not linked.
-C9 will evaluate it for Single-NRO ZIP extraction and measure the static-link size.
+See the [ZIP dependency evaluation](docs/zip-dependency-evaluation.md) for the port's build and reader results.
 
 ---
 
 ## 3. Vendored Libraries
 
+- **libzip (1.12.1)** uses the BSD 3-Clause License ([`LICENSES/libzip-BSD-3-Clause.txt`](LICENSES/libzip-BSD-3-Clause.txt)).
+  KaiUpdater builds the pinned [upstream source release](https://libzip.org/download/libzip-1.12.1.tar.xz) and applies the local entry ceiling and strict consistency checks in `third_party/libzip-contract-limits.patch`.
 - **`yyjson` (`0.12.0`)**: Licensed under the MIT License
   ([`LICENSES/yyjson-MIT.txt`](LICENSES/yyjson-MIT.txt)).
   Source: <https://github.com/ibireme/yyjson> (`third_party/yyjson/`).

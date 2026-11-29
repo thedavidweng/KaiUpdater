@@ -26,6 +26,10 @@ if ! grep -Eq '/libounce/lib/libnx\.a' "$MAP_PATH"; then
     echo "FAIL: linker map does not link /libounce/lib/libnx.a" >&2
     exit 1
 fi
+if ! grep -Eq '/libzip/lib/libzip\.a.*zip_open' "$MAP_PATH"; then
+    echo "FAIL: pinned libzip reader is absent from the linker map" >&2
+    exit 1
+fi
 FORBIDDEN_MAP_RE='(/opt/devkitpro/libnx/|libdeko3d|libnvtegra|libnvidia|libnvdrv|portlibs/switch(2)?/lib/lib(EGL|GLESv2|glapi|drm_nouveau|vulkan|ouncevk)|libouncevk)'
 if grep -Eq "$FORBIDDEN_MAP_RE" "$MAP_PATH"; then
     echo "FAIL: forbidden Switch 1 or OunceVK library detected in $MAP_PATH" >&2
@@ -42,13 +46,17 @@ if grep -REn 'CURLOPT_SSL_VERIFYPEER\s*,\s*0|CURLOPT_SSL_VERIFYHOST\s*,\s*0' src
 fi
 
 python3 - << 'PY'
+import hashlib
 import json
+from pathlib import Path
 
 with open("UPSTREAM.json", "r", encoding="utf-8") as f:
     d = json.load(f)
 assert d["sdk_packages"]["libounce"]["version"] == "20261127-1"
 assert d["sdk_packages"]["libkaihen"]["version"] == "20261127.1-1"
 assert d["container"]["digest"].startswith("sha256:")
+for path, expected_hash in d["vendored_libraries"]["libzip"]["files"].items():
+    assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == expected_hash, path
 PY
 
 echo "[audit] Checking LICENSE, LICENSES/, and THIRD_PARTY_NOTICES.md references..."

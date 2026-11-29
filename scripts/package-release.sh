@@ -20,6 +20,8 @@ mkdir -p "$RELEASE_DIR" "$DEBUG_DIR"
 
 cp -f "$NRO_PATH" "$RELEASE_DIR/KaiUpdater.nro"
 cp -f "$ELF_PATH" "$DEBUG_DIR/$DEBUG_ELF_NAME"
+cp LICENSE THIRD_PARTY_NOTICES.md "$RELEASE_DIR/"
+cp -R LICENSES "$RELEASE_DIR/"
 
 python3 - "$RELEASE_DIR/KaiUpdater.nro" "$RELEASE_DIR/$SD_ZIP_NAME" "$DEBUG_DIR/$DEBUG_ELF_NAME" "$RELEASE_DIR/BUILDINFO.json" "$VERSION" << 'PY'
 import datetime
@@ -108,6 +110,7 @@ buildinfo = {
     },
     "sdk_packages": sdk_packages,
     "portlib_packages": portlibs,
+    "vendored_libraries": upstream["vendored_libraries"],
     "artifacts": {
         "KaiUpdater.nro": {
             "size_bytes": os.path.getsize(nro_path),
@@ -138,10 +141,10 @@ PY
 (
     cd "$RELEASE_DIR"
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum BUILDINFO.json "$SD_ZIP_NAME" KaiUpdater.nro > SHA256SUMS
+        sha256sum BUILDINFO.json "$SD_ZIP_NAME" KaiUpdater.nro LICENSE THIRD_PARTY_NOTICES.md LICENSES/* > SHA256SUMS
         sha256sum -c SHA256SUMS
     else
-        shasum -a 256 BUILDINFO.json "$SD_ZIP_NAME" KaiUpdater.nro > SHA256SUMS
+        shasum -a 256 BUILDINFO.json "$SD_ZIP_NAME" KaiUpdater.nro LICENSE THIRD_PARTY_NOTICES.md LICENSES/* > SHA256SUMS
         shasum -a 256 -c SHA256SUMS
     fi
 )
