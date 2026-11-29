@@ -93,7 +93,7 @@ $(TSAN_LIBZIP): ZIP_CFLAGS := -fsanitize=thread -fno-omit-frame-pointer
 
 $(SWITCH_LIBZIP): $(BUILD)/libzip-src/CMakeLists.txt Makefile
 	cmake -S $(<D) -B $(dir $(@D)) $(LIBZIP_OPTIONS) -DCMAKE_TOOLCHAIN_FILE=$(DEVKITPRO)/libounce/cmake/Switch2.cmake \
-		-DCMAKE_C_FLAGS="-DKAIUPDATER_ZIP_ENTRY_LIMIT=$(ZIP_ENTRY_LIMIT)"
+		-DCMAKE_C_FLAGS="-D__SWITCH2__ -DKAIUPDATER_ZIP_ENTRY_LIMIT=$(ZIP_ENTRY_LIMIT)"
 	cmake --build $(dir $(@D)) --parallel $(HOST_JOBS)
 
 HOST_LIBZIP_INCLUDES := -isystem $(HOST_BUILD)/libzip-src/lib -isystem $(HOST_BUILD)/libzip

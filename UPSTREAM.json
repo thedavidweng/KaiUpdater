@@ -106,10 +106,10 @@
       "license": "BSD-3-Clause",
       "files": {
         "third_party/libzip-1.12.1.tar.xz": "c40062022a1963c80573d48f6070792297cecd7c6bffe3aefcac0d8b9bee8913",
-        "third_party/libzip-contract-limits.patch": "d9d2e4bcaab52e6c000a5357048deee4c28229bd1ec238c2cb22881f8cb79eb7",
+        "third_party/libzip-contract-limits.patch": "c586bd2211a6a990065baeadfab0a4dd34f07b9fb7fc0415e3f6fbd53e4d6565",
         "LICENSES/libzip-BSD-3-Clause.txt": "84a3444c82344fe8e6e13e5745a3e74dc13abd714d307aa0eb41ae26e51f9ae7"
       },
-      "notes": "Uses existing zlib. The local patch applies KaiUpdater's entry ceiling during library open and compares local and central encryption and data-descriptor flags and rejects conflicting Unicode path aliases. It tags internal read errors for diagnostics."
+      "notes": "Uses existing zlib. The local patch applies KaiUpdater's entry ceiling during library open and compares local and central encryption and data-descriptor flags and rejects conflicting Unicode path aliases. It tags internal read errors for diagnostics and routes Switch 2 entropy through libounce randomGet."
     },
     "yyjson": {
       "repo": "ibireme/yyjson",

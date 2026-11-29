@@ -53,4 +53,6 @@ The adapter uses the pathname that libzip exposes and checks for UTF-8, unsafe s
 
 The Switch 2 Akira archive-open failure reported libzip's `ZIP_ER_INTERNAL` with no detail. The pinned patch records a detail code for the read paths that can produce that error. In `config/kaiupdater/last-install-error.log`, detail `101` means the source error callback failed, `201` means ZIP64 end record parsing failed, `301` means a read exceeded the signed offset range, and `401`–`403` identify the entry header, entry fields, or data descriptor checks. For other libzip errors, the detail code retains upstream's meaning.
 
+The diagnostic build again returned code `20` with detail `0` for an archive whose downloaded hash matched the official ZIP. Before parsing, libzip allocates its name table and requests secure random bytes for its SipHash key. The Unix implementation opens `/dev/urandom`, which Horizon does not provide. The Switch 2 build now uses libounce's `randomGet` for this request. The artifact audit checks the compiled dependency uses that symbol.
+
 Physical Gate G2 still needs a Switch 2 run that downloads a reviewed Single-NRO ZIP, stages and syncs its member to SD, installs it through the transaction, and verifies rejection and interruption recovery on disposable targets. Contract 2 has a separate post-v1 gate. [Device acceptance](device-acceptance.md).

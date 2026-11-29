@@ -30,6 +30,12 @@ if ! grep -Eq '/libzip/lib/libzip\.a.*zip_open' "$MAP_PATH"; then
     echo "FAIL: pinned libzip reader is absent from the linker map" >&2
     exit 1
 fi
+ZIP_RANDOM_SYMBOLS="$(ar p build/libzip/lib/libzip.a zip_random_unix.c.o | strings)"
+if ! grep -Fx 'randomGet' <<< "$ZIP_RANDOM_SYMBOLS" >/dev/null ||
+    grep -Fx '/dev/urandom' <<< "$ZIP_RANDOM_SYMBOLS" >/dev/null; then
+    echo "FAIL: libzip does not use libounce randomGet" >&2
+    exit 1
+fi
 FORBIDDEN_MAP_RE='(/opt/devkitpro/libnx/|libdeko3d|libnvtegra|libnvidia|libnvdrv|portlibs/switch(2)?/lib/lib(EGL|GLESv2|glapi|drm_nouveau|vulkan|ouncevk)|libouncevk)'
 if grep -Eq "$FORBIDDEN_MAP_RE" "$MAP_PATH"; then
     echo "FAIL: forbidden Switch 1 or OunceVK library detected in $MAP_PATH" >&2

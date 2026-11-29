@@ -72,3 +72,18 @@
 @@ -638 +638 @@
 -            zip_error_set(error, ZIP_ER_INTERNAL, 0);
 +            zip_error_set(error, ZIP_ER_INTERNAL, 403);
+--- a/lib/zip_random_unix.c
++++ b/lib/zip_random_unix.c
+@@ -39,0 +40,4 @@
++#ifdef __SWITCH2__
++#include <switch/kernel/random.h>
++#endif
++
+@@ -63,0 +68,5 @@
++#ifdef __SWITCH2__
++    /* Horizon has no /dev/urandom. Use the kernel-seeded libounce generator. */
++    randomGet(buffer, length);
++    return true;
++#else
+@@ -76,0 +86 @@
++#endif
