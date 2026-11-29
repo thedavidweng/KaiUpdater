@@ -1121,6 +1121,17 @@ void test_single_nro_zip_contract() {
         stored_member("data/assets.pak", {'p'}),
     }), "", "", "Contract 1");
 
+    // An archive-open failure keeps a shareable report after staging is cleaned.
+    {
+        const std::vector<std::uint8_t> invalid_zip(32, 0);
+        expect_reject(invalid_zip, "switch/akira.nro", nro_hash, "ZIP archive open");
+        const auto report = read_text(state_path.parent_path() / "last-install-error.log");
+        assert(report.find("Expected archive size: 32") != std::string::npos);
+        assert(report.find(kaiupdater::sha256_hex(invalid_zip)) != std::string::npos);
+        assert(report.find("libzip 1.12.1, code ") != std::string::npos);
+        assert(report.find("https://") == std::string::npos);
+    }
+
     // 6. Switch 1 NRO inside an otherwise valid ZIP.
     {
         const auto sw1 = make_nro_bytes("1.0.0", false);

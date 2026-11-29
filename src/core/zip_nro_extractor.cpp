@@ -1,5 +1,6 @@
 #include "kaiupdater/zip_nro_extractor.hpp"
 
+#include <cerrno>
 #include <cstdio>
 #include <memory>
 #include <unordered_set>
@@ -110,6 +111,12 @@ struct FileCloser {
     void operator()(std::FILE* file) const noexcept { std::fclose(file); }
 };
 
+std::string zip_failure(std::string_view operation, zip_error_t* error) {
+    return std::string(operation) + ": " + zip_error_strerror(error) + " [libzip " +
+           zip_libzip_version() + ", code " + std::to_string(zip_error_code_zip(error)) +
+           ", detail " + std::to_string(zip_error_code_system(error)) + "]";
+}
+
 bool allowed_type(zip_t* archive, zip_uint64_t index, bool directory) {
     zip_uint8_t host;
     zip_uint32_t attributes;
@@ -150,21 +157,21 @@ bool extract_single_nro_from_zip(const std::filesystem::path& zip_path,
 
     // Open through the same stdio path used to stage and hash the SD file.
     std::unique_ptr<std::FILE, FileCloser> file(std::fopen(zip_path.c_str(), "rb"));
-    if (!file) return reject("Could not open the staged ZIP file");
+    if (!file) return reject("Could not open the staged ZIP file (errno " + std::to_string(errno) + ")");
 
     zip_error_t error;
     zip_error_init(&error);
     std::unique_ptr<zip_source_t, decltype(&zip_source_free)> source(
         zip_source_filep_create(file.get(), 0, ZIP_LENGTH_TO_END, &error), zip_source_free);
     if (!source) {
-        out_error = std::string("Could not read the staged ZIP file: ") + zip_error_strerror(&error);
+        out_error = zip_failure("ZIP file source", &error);
         zip_error_fini(&error);
         return false;
     }
     file.release();
     std::unique_ptr<zip_t, decltype(&zip_discard)> archive(
         zip_open_from_source(source.get(), ZIP_RDONLY | ZIP_CHECKCONS, &error), zip_discard);
-    if (!archive) out_error = std::string("Invalid ZIP archive: ") + zip_error_strerror(&error);
+    if (!archive) out_error = zip_failure("ZIP archive open", &error);
     zip_error_fini(&error);
     if (!archive) return false;
     source.release();
@@ -182,8 +189,10 @@ bool extract_single_nro_from_zip(const std::filesystem::path& zip_path,
         zip_stat_t entry;
         constexpr auto fields = ZIP_STAT_NAME | ZIP_STAT_INDEX | ZIP_STAT_SIZE | ZIP_STAT_COMP_SIZE |
                                 ZIP_STAT_COMP_METHOD | ZIP_STAT_ENCRYPTION_METHOD;
-        if (zip_stat_index(archive.get(), index, ZIP_FL_ENC_RAW, &entry) != 0 ||
-            (entry.valid & fields) != fields || !entry.name) {
+        if (zip_stat_index(archive.get(), index, ZIP_FL_ENC_RAW, &entry) != 0) {
+            return reject(zip_failure("ZIP member metadata", zip_get_error(archive.get())));
+        }
+        if ((entry.valid & fields) != fields || !entry.name) {
             return reject("Invalid ZIP entry metadata");
         }
         if (entry.encryption_method != ZIP_EM_NONE) {
@@ -256,7 +265,7 @@ bool extract_single_nro_from_zip(const std::filesystem::path& zip_path,
     std::unique_ptr<zip_file_t, decltype(&zip_fclose)> member(
         zip_fopen_index(archive.get(), nro.index, 0), zip_fclose);
     if (!member) {
-        return reject(std::string("Failed to open ZIP member: ") + zip_strerror(archive.get()));
+        return reject(zip_failure("ZIP member open", zip_get_error(archive.get())));
     }
     std::filesystem::create_directories(dest_staging_file_path.parent_path(), fs_error);
     std::unique_ptr<std::FILE, FileCloser> output(std::fopen(dest_staging_file_path.c_str(), "wb"));
@@ -276,8 +285,7 @@ bool extract_single_nro_from_zip(const std::filesystem::path& zip_path,
     for (;;) {
         const auto bytes = zip_fread(member.get(), buffer.data(), buffer.size());
         if (bytes < 0) {
-            return fail(std::string("Invalid ZIP member data (size or CRC-32): ") +
-                        zip_file_strerror(member.get()));
+            return fail(zip_failure("Invalid ZIP member data (size or CRC-32)", zip_file_get_error(member.get())));
         }
         if (bytes == 0) {
             break;

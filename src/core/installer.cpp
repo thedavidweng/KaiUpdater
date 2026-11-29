@@ -799,6 +799,18 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
             std::filesystem::remove(download_abs, ec);
             std::filesystem::remove(staged_abs, ec);
             res.error = extract_err;
+            const auto report_path = jpath.parent_path() / "last-install-error.log";
+            const std::string report = "KaiUpdater ZIP install failure\n"
+                "Time (Unix seconds): " + std::to_string(now_epoch) +
+                "\nExpected archive size: " + std::to_string(asset.size) +
+                "\nDownloaded SHA-256: " + downloaded_sha256 +
+                "\nExpected archive SHA-256: " + expected_sha256 +
+                "\nExpected NRO SHA-256: " + zip_hints.extracted_sha256 +
+                "\nError: " + extract_err + "\n";
+            std::string report_error;
+            if (has_safe_sdmc_path(report_path, sdmc_root_) && write_file_atomic(report_path, report, report_error)) {
+                res.error += "\nReport: config/kaiupdater/last-install-error.log";
+            }
             return res;
         }
         std::filesystem::remove(download_abs, ec);

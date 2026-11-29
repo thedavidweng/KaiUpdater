@@ -46,3 +46,29 @@
 +                if (!_zip_string_equal(str, ef_str) && (id == ZIP_EF_UTF_8_NAME || _zip_string_is_ascii(ef_str))) {
                      _zip_string_free(ef_str);
                      _zip_buffer_free(buffer);
+--- a/lib/zip_source_call.c
++++ b/lib/zip_source_call.c
+@@ -66 +66 @@
+-        zip_error_set(&src->error, ZIP_ER_INTERNAL, 0);
++        zip_error_set(&src->error, ZIP_ER_INTERNAL, 101);
+--- a/lib/zip_open.c
++++ b/lib/zip_open.c
+@@ -931 +931 @@
+-        zip_error_set(error, ZIP_ER_INTERNAL, 0);
++        zip_error_set(error, ZIP_ER_INTERNAL, 201);
+--- a/lib/zip_io_util.c
++++ b/lib/zip_io_util.c
+@@ -45 +45 @@
+-        zip_error_set(error, ZIP_ER_INTERNAL, 0);
++        zip_error_set(error, ZIP_ER_INTERNAL, 301);
+--- a/lib/zip_dirent.c
++++ b/lib/zip_dirent.c
+@@ -448 +448 @@
+-        zip_error_set(error, ZIP_ER_INTERNAL, 0);
++        zip_error_set(error, ZIP_ER_INTERNAL, 401);
+@@ -612 +612 @@
+-        zip_error_set(error, ZIP_ER_INTERNAL, 0);
++        zip_error_set(error, ZIP_ER_INTERNAL, 402);
+@@ -638 +638 @@
+-            zip_error_set(error, ZIP_ER_INTERNAL, 0);
++            zip_error_set(error, ZIP_ER_INTERNAL, 403);

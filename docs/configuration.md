@@ -21,6 +21,7 @@ All KaiUpdater files on the console live under `sdmc:/config/kaiupdater/`:
 | `repos.json` | Optional legacy `v0.1.0` app list. Read only. The first launch copies entries that do not already have a binding into `custom_repos.json` and `bindings.json`, then leaves this file unchanged so the migration can be retried. |
 | `journal.json` | Active `Transaction Journal` (`schema_version = 2`) used for crash recovery on startup. `journal.json.prev` and `journal.json.tmp` are recovery sidecars, not a second journal. |
 | `tmp/` | `Staging Area` and transient backups (`tx_<tx_id>_stage.part`, `tx_<tx_id>_backup.bak`). |
+| `last-install-error.log` | Latest ZIP extraction failure. The failure dialog shows where to find this report. It records the archive hashes, expected size, failing ZIP operation and library error codes, with no download URL or credentials. Attach it when reporting a ZIP failure. |
 
 `canonical_target_rel` is the SD-relative path with no `sdmc:` prefix, for example `switch/KaiLocale/KaiLocale.nro`. Bindings, custom repositories, the catalog cache, the HTTP cache, and installation state stay in separate files so changing a fork does not drop the install record.
 
