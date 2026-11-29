@@ -1,0 +1,92 @@
+name: Catalog Discovery
+
+# Track A proposes source-registry changes. Human review and merge are mandatory.
+# GITHUB_TOKEN-opened pull requests do not trigger downstream workflows and never auto-merge.
+on:
+  schedule:
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: catalog-discovery
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    name: Discover sources
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Build nro-inspect
+        run: make nro-inspect
+
+      - name: Discover candidates and audit repository identity
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m tools.catalog.discover \
+            --sources catalog/sources.json \
+            --overrides catalog/overrides.json \
+            --nro-inspect-bin build-host/nro-inspect \
+            --write-sources catalog/sources.json \
+            --report-markdown /tmp/discovery-report.md \
+            --report-json /tmp/discovery-report.json
+
+      - name: Validate catalog schema and registry
+        run: python3 -m tools.catalog.schema_validator --check-repo-files
+
+      - name: Upload discovery report
+        uses: actions/upload-artifact@v7
+        with:
+          name: catalog-discovery-report
+          path: |
+            /tmp/discovery-report.md
+            /tmp/discovery-report.json
+          retention-days: 14
+
+      - name: Open or update a review pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          alerts="$(python3 -c 'import json; print(len(json.load(open("/tmp/discovery-report.json"))["trust_alerts"]))')"
+          changed=0
+          if ! git diff --quiet -- catalog/sources.json; then
+            changed=1
+          fi
+          if [ "$changed" -eq 0 ] && [ "$alerts" -eq 0 ]; then
+            echo "No source changes and no trust alerts."
+            exit 0
+          fi
+          branch="automation/catalog-discovery"
+          git checkout -B "$branch"
+          # Identity is scoped to this commit. The workflow does not change git config.
+          commit() {
+            git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit "$@"
+          }
+          if [ "$changed" -eq 1 ]; then
+            git add catalog/sources.json
+            commit -m "chore(catalog): propose discovery updates"
+          else
+            commit --allow-empty -m "chore(catalog): report discovery trust alerts"
+          fi
+          git push --force-with-lease -u origin "$branch"
+          body="$(cat /tmp/discovery-report.md)"
+          existing="$(gh pr list --base main --head "$branch" --state open --json number --jq '.[0].number')"
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title "chore(catalog): review discovery proposals" --body "$body"
+          else
+            gh pr create --base main --head "$branch" \
+              --title "chore(catalog): review discovery proposals" \
+              --body "$body"
+          fi

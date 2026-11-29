@@ -11,3 +11,6 @@ dist/
 *.map
 *.part
 *.bak
+__pycache__/
+*.py[cod]
+.cache/
