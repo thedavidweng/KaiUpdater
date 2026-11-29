@@ -187,7 +187,7 @@ bool SourceBindingStore::load(const std::filesystem::path& path, std::string& er
     Json doc(nullptr, yyjson_doc_free);
     yyjson_val* rows = nullptr;
     if (!load_rows(path, doc, rows, error)) return false;
-    std::map<std::string, SourceBinding> loaded;
+    SourceBindingStore loaded;
     std::size_t i, count;
     yyjson_val* row;
     yyjson_arr_foreach(rows, i, count, row) {
@@ -206,10 +206,25 @@ bool SourceBindingStore::load(const std::filesystem::path& path, std::string& er
         entry.original_github_repo_id = yyjson_get_uint(yyjson_obj_get(row, "original_github_repo_id"));
         entry.confirmed = yyjson_get_bool(yyjson_obj_get(row, "confirmed"));
         entry.source_switched_pending_install = yyjson_get_bool(yyjson_obj_get(row, "source_switched_pending_install"));
-        loaded.insert_or_assign(entry.canonical_target_rel, std::move(entry));
+        loaded.entries.insert_or_assign(entry.canonical_target_rel, std::move(entry));
+    }
+    if (auto* unbound = yyjson_obj_get(yyjson_doc_get_root(doc.get()), "unbound_targets")) {
+        if (!yyjson_is_arr(unbound)) {
+            error = "Invalid unbound targets in bindings.json";
+            return false;
+        }
+        yyjson_arr_foreach(unbound, i, count, row) {
+            const auto* raw = yyjson_get_str(row);
+            const auto target = raw ? normalize_sdmc_relative_path(std::string_view(raw, yyjson_get_len(row))) : std::nullopt;
+            if (!target || loaded.entries.contains(*target)) {
+                error = "Invalid unbound target in bindings.json";
+                return false;
+            }
+            loaded.unbound_targets.insert(*target);
+        }
     }
     if (!discard_metadata_predecessor(path, error)) return false;
-    entries = std::move(loaded);
+    *this = std::move(loaded);
     return true;
 }
 
@@ -226,6 +241,10 @@ bool SourceBindingStore::save(const std::filesystem::path& path, std::string& er
         yyjson_mut_obj_add_bool(doc.get(), row, "confirmed", entry.confirmed);
         yyjson_mut_obj_add_bool(doc.get(), row, "source_switched_pending_install", entry.source_switched_pending_install);
     }
+    if (!unbound_targets.empty()) {
+        auto* unbound = yyjson_mut_obj_add_arr(doc.get(), yyjson_mut_doc_get_root(doc.get()), "unbound_targets");
+        for (const auto& target : unbound_targets) yyjson_mut_arr_add_strcpy(doc.get(), unbound, target.c_str());
+    }
     return save_rows(path, doc, error);
 }
 
@@ -241,7 +260,7 @@ bool CustomRepoStore::load(const std::filesystem::path& path, std::string& error
         for (auto [name, field] : custom_strings) entry.*field = get_string(row, name);
         entry.canonical_target_rel = read_target(row);
         auto type = get_string(row, "type");
-        if (!valid_source(entry.canonical_target_rel, entry.repo) || entry.name.empty() || entry.asset.empty() ||
+        if (!valid_source(entry.canonical_target_rel, entry.repo) || entry.name.empty() ||
             (type != "nro" && type != "zip") ||
             (!entry.pinned_tag.empty() && !is_valid_release_tag(entry.pinned_tag))) {
             error = "Invalid entry in custom_repos.json";
@@ -293,7 +312,9 @@ std::vector<LocalInventoryItem> discover_local_inventory(
     };
     scan(scan, root / "switch", "switch/", true);
     for (const auto& [rel, binding] : bindings.entries) targets.insert(rel);
-    for (const auto& [key, entry] : custom_repos.entries) targets.insert(key.first);
+    for (const auto& [key, entry] : custom_repos.entries) {
+        if (!bindings.unbound_targets.contains(key.first)) targets.insert(key.first);
+    }
 
     auto cached = load_hashes(hash_cache_path);
     HashEntries next;

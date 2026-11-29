@@ -35,7 +35,7 @@ struct ManagedAppStatus {
     std::optional<ReleaseMetadata> release;
     std::optional<ReleaseAsset> selected_asset;
     std::optional<ReleaseAsset> checksum_asset;
-    std::vector<std::string> ambiguous_candidates;
+    std::vector<std::string> candidate_assets;
     ReleaseFreshness freshness = ReleaseFreshness::Fresh;
     bool from_cache = false;
     bool protected_target = false;
@@ -48,10 +48,16 @@ struct ManagedAppStatus {
     std::vector<CatalogCandidate> catalog_candidates;
     std::optional<SourceBinding> binding;
     std::string remote_nacp_version;
+    bool has_custom_source = false;
     bool identity_conflict = false;
     bool auto_batch_eligible = true;
     bool explicit_install_confirmation = false;
 };
+
+inline constexpr std::string_view kLocalHashOnlyLabel = "Custom source (local hash only, unauthenticated upstream)";
+
+AssetMatchResult match_custom_release_assets(const RepositoryEntry& entry, std::span<const ReleaseAsset> assets,
+                                             std::string_view self_nro_rel_path);
 
 ManagedAppStatus resolve_app_status(
     const LocalInventoryItem& local,

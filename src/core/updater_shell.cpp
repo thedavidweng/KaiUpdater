@@ -10,6 +10,12 @@ namespace kaiupdater {
 
 namespace {
 
+constexpr std::string_view kDiagnosticsMenuItem = "kaiHEN System Diagnostics (Read-Only)";
+constexpr std::string_view kNotesMenuItem = "View Release Notes";
+constexpr std::string_view kAssetMenuItem = "Select Release Asset";
+constexpr std::string_view kUnbindMenuItem = "Unbind / Remove Custom Source";
+constexpr std::string_view kChannelMenuPrefix = "Switch Channel: ";
+
 struct ScopedTeardowns {
     PlatformServices& platform;
     std::vector<void (PlatformServices::*)()> steps;
@@ -43,6 +49,9 @@ UiAppRow to_ui_row(const ManagedAppStatus& st, std::shared_ptr<const DecodedIcon
     r.unauthorized_target = st.unauthorized_target;
     r.has_cryptographic_verification = st.has_cryptographic_verification;
     r.from_cache = st.from_cache;
+    r.local_hash_only = st.selected_asset.has_value() && !st.configured_checksum_missing &&
+                        !st.has_cryptographic_verification;
+    r.can_select_asset = !st.candidate_assets.empty();
     r.icon = std::move(icon);
     return r;
 }
@@ -80,6 +89,11 @@ void UpdaterController::set_network_connected(bool connected) {
 
 void UpdaterController::set_theme(bool dark) {
     view_.dark_theme = dark;
+}
+
+void UpdaterController::set_kaihen_runtime(const KaihenRuntimeStatus& runtime) {
+    view_.kaihen_diagnostics.runtime = runtime;
+    if (view_.modal == ModalKind::Diagnostics) open_diagnostics();
 }
 
 const char* inventory_filter_label(InventoryFilter filter) {
@@ -142,6 +156,10 @@ bool UpdaterController::handle_worker_events() {
     }
 
     for (const auto& ev : events) {
+        if (ev.kaihen_sd) {
+            view_.kaihen_diagnostics.sd = *ev.kaihen_sd;
+            if (view_.modal == ModalKind::Diagnostics) open_diagnostics();
+        }
         switch (ev.kind) {
         case WorkerEvent::Kind::InventoryLoaded:
             view_.busy = false;
@@ -245,10 +263,22 @@ bool UpdaterController::handle_worker_events() {
             raw_apps_ = ev.apps;
             icons_ = ev.icons;
             refresh_rows();
+            if (ev.ok && ev.focus_index && *ev.focus_index < raw_apps_.size()) {
+                set_filter(InventoryFilter::All);
+                const auto row = std::ranges::find(row_indices_, *ev.focus_index);
+                view_.selected = static_cast<std::size_t>(row - row_indices_.begin());
+                ensure_selection_visible();
+                open_primary_action();
+            }
             break;
 
         case WorkerEvent::Kind::ReleaseNotesLoaded:
-            if (view_.modal == ModalKind::ReleaseNotes && notes_index_ == ev.index) view_.modal_body = ev.text;
+            if (view_.modal == ModalKind::ReleaseNotes && notes_index_ == ev.index) {
+                view_.modal_body = ev.ok ? (ev.text.empty() ? "This release has no notes." : ev.text) :
+                    "Release notes unavailable (" + ev.text +
+                    "). Package metadata and updates remain available from catalog.";
+                view_.notes_scroll = 0;
+            }
             break;
 
         case WorkerEvent::Kind::NetworkResetDone:
@@ -281,6 +311,7 @@ void UpdaterController::close_modal() {
     view_.modal = ModalKind::None;
     pending_action_ = PendingAction::None;
     pending_indices_.clear();
+    notes_index_.reset();
     view_.notes_scroll = 0;
 }
 
@@ -289,23 +320,46 @@ void UpdaterController::open_sources_menu() {
     view_.modal_title = "Manage Sources";
     view_.menu_selected = 0;
     view_.menu_items = {"Add App from GitHub URL"};
-    if (row_indices_.empty()) return;
-    const auto& app = raw_apps_[row_indices_[view_.selected]];
-    if (!app.protected_target && !app.unauthorized_target) {
-        view_.menu_items.push_back("Bind / Switch Source for Selected App");
-        if (app.binding && app.binding->can_restore_upstream()) view_.menu_items.push_back("Restore Upstream Source");
+    if (!row_indices_.empty()) {
+        const auto& app = raw_apps_[row_indices_[view_.selected]];
+        if (!app.protected_target && !app.unauthorized_target) {
+            view_.menu_items.push_back("Bind / Switch Source for Selected App");
+            if (app.binding && app.binding->can_restore_upstream()) view_.menu_items.push_back("Restore Upstream Source");
+            if (app.has_custom_source && app.binding && app.binding->source_kind == SourceKind::CustomRepo) {
+                view_.menu_items.push_back(std::string(kChannelMenuPrefix) +
+                    (app.local.entry.prerelease ? "Prerelease -> Stable" : "Stable -> Prerelease") +
+                    (app.local.entry.pinned_tag.empty() ? "" : " (Unpin Tag)"));
+            }
+            if (app.binding || app.has_custom_source) view_.menu_items.emplace_back(kUnbindMenuItem);
+            if (!app.candidate_assets.empty()) view_.menu_items.emplace_back(kAssetMenuItem);
+        }
+        if (app.release) view_.menu_items.emplace_back(kNotesMenuItem);
     }
-    if (app.release) view_.menu_items.push_back("Release Notes");
+    view_.menu_items.emplace_back(kDiagnosticsMenuItem);
 }
 
 void UpdaterController::select_menu_item() {
     const auto item = view_.menu_items[view_.menu_selected];
-    close_modal();
-    if (item == "Release Notes") {
-        open_notes_modal();
-    } else if (item == "Restore Upstream Source") {
+    if (view_.modal == ModalKind::AssetPicker) {
+        const auto index = pending_indices_.front();
+        close_modal();
         view_.busy = true;
-        worker_.start_restore_upstream(row_indices_[view_.selected]);
+        worker_.start_select_asset(index, item);
+        return;
+    }
+    close_modal();
+    if (item == kDiagnosticsMenuItem) {
+        open_diagnostics();
+    } else if (item == kNotesMenuItem) {
+        open_notes_modal();
+    } else if (item == kAssetMenuItem) {
+        open_asset_picker(row_indices_[view_.selected]);
+    } else if (item == "Restore Upstream Source" || item == kUnbindMenuItem || item.starts_with(kChannelMenuPrefix)) {
+        view_.busy = true;
+        const auto index = row_indices_[view_.selected];
+        if (item == kUnbindMenuItem) worker_.start_unbind_source(index);
+        else if (item.starts_with(kChannelMenuPrefix)) worker_.start_toggle_custom_channel(index);
+        else worker_.start_restore_upstream(index);
     } else {
         const bool bind = item == "Bind / Switch Source for Selected App";
         keyboard_bind_index_ = bind ? std::optional(row_indices_[view_.selected]) : std::nullopt;
@@ -313,6 +367,24 @@ void UpdaterController::select_menu_item() {
                                         "Enter owner/repo or a GitHub release URL",
                                         bind ? view_.rows[view_.selected].repo : ""};
     }
+}
+
+void UpdaterController::open_diagnostics() {
+    const auto& report = view_.kaihen_diagnostics;
+    view_.modal = ModalKind::Diagnostics;
+    view_.modal_title = kDiagnosticsMenuItem;
+    view_.modal_body = "# Live libkaihen Runtime\n" + report.format_runtime_summary() +
+        "\n\n# Installed SD kaiHEN Release\n" + report.format_matched_release_summary() +
+        "\n\n# Shared Libraries\n" + report.format_system_json_summary() +
+        "\n\nRead-only diagnostic: KaiUpdater never modifies kaiHEN, hbmenu, plugins, or bootstrap.bin.";
+}
+
+void UpdaterController::open_asset_picker(std::size_t index) {
+    view_.modal = ModalKind::AssetPicker;
+    view_.modal_title = kAssetMenuItem;
+    view_.menu_items = raw_apps_[index].candidate_assets;
+    view_.menu_selected = 0;
+    pending_indices_ = {index};
 }
 
 std::optional<SwkbdRequest> UpdaterController::take_keyboard_request() {
@@ -369,6 +441,10 @@ void UpdaterController::open_primary_action() {
         show_source_candidate();
         return;
     }
+    if (!app.protected_target && !app.unauthorized_target && !app.candidate_assets.empty()) {
+        open_asset_picker(index);
+        return;
+    }
     if (app.status == UpdateStatus::UpToDate) {
         open_notes_modal();
         return;
@@ -383,7 +459,6 @@ void UpdaterController::open_primary_action() {
         view_.modal = ModalKind::Error;
         view_.modal_title = app_status_label(app);
         view_.modal_body = app.status_detail;
-        for (const auto& name : app.ambiguous_candidates) view_.modal_body += "\n- " + name;
         return;
     }
 
@@ -400,14 +475,17 @@ void UpdaterController::open_primary_action() {
         reinstall ? "Reinstall Latest" : unusual_version ? "Overwrite" :
         app.status == UpdateStatus::NotInstalled ? "Install" : "Update";
     view_.modal_title = view_.modal_confirm_label + " " + row.name;
-    view_.modal_body = app.status_detail + "\nSource: " + row.repo + "\nTarget: sdmc:/" + row.target_rel +
+    view_.modal_body = app.status_detail;
+    if (!app.has_cryptographic_verification && view_.modal_body.find(kLocalHashOnlyLabel) == std::string::npos) {
+        view_.modal_body = std::string(kLocalHashOnlyLabel) + "\n" + view_.modal_body;
+    }
+    view_.modal_body += "\nSource: " + row.repo + "\nTarget: sdmc:/" + row.target_rel +
                        "\nRelease: " + app.release->tag_name + "\nAsset: " + app.selected_asset->name;
     if (app.catalog_status == CatalogAppStatus::StaleMetadata ||
         (app.binding && app.binding->source_kind == SourceKind::CatalogPackage && app.freshness == ReleaseFreshness::StaleCache)) {
         view_.modal_body += "\nWARNING: Catalog metadata freshness could not be verified.";
     }
-    view_.modal_body += app.has_cryptographic_verification ? "\nVerification: SHA-256 digest / checksum manifest" :
-        "\nWARNING: No cryptographic digest or checksum manifest available for this asset.";
+    if (app.has_cryptographic_verification) view_.modal_body += "\nVerification: SHA-256 digest / checksum manifest";
 }
 
 void UpdaterController::open_batch_confirm() {
@@ -429,7 +507,7 @@ void UpdaterController::open_batch_confirm() {
         else if (app.status == UpdateStatus::NotInstalled) reason = "Separate installation required";
         else if (app.status == UpdateStatus::UpdateAvailable) {
             if (app.catalog_status == CatalogAppStatus::StaleMetadata) reason = "Stale metadata";
-            else if (!app.has_cryptographic_verification) reason = "Unverified asset";
+            else if (!app.has_cryptographic_verification) reason = kLocalHashOnlyLabel;
             else if (!app.auto_batch_eligible) reason = "Manual confirmation required";
         }
         view_.modal_body += "\n" + app.local.entry.name + ": " + reason;
@@ -459,8 +537,12 @@ void UpdaterController::open_notes_modal() {
     notes_index_ = row_indices_[view_.selected];
     view_.modal_body = row.release_notes;
     if (view_.modal_body.empty()) {
-        view_.modal_body = "Loading release notes...";
-        worker_.start_release_notes(*notes_index_);
+        if (raw_apps_[*notes_index_].release) {
+            view_.modal_body = "Loading release notes from GitHub...";
+            worker_.start_release_notes(*notes_index_);
+        } else {
+            view_.modal_body = "No release notes available.";
+        }
     }
 }
 
@@ -559,7 +641,7 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
             return dirty;
         }
         const UiLayout layout = compute_ui_layout(view_.viewport_w, view_.viewport_h);
-        if (view_.modal == ModalKind::SourceMenu) {
+        if (view_.modal == ModalKind::SourceMenu || view_.modal == ModalKind::AssetPicker) {
             const auto count = view_.menu_items.size();
             if (up_step || down_step) {
                 view_.menu_selected = (view_.menu_selected + (up_step ? count - 1 : 1)) % count;
@@ -573,9 +655,10 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
                 select_menu_item();
                 return true;
             }
-            for (std::size_t i = 0; touch_tap && i < count; ++i) {
+            const auto first = view_.menu_selected / UiLayout::menu_capacity * UiLayout::menu_capacity;
+            for (std::size_t i = 0; touch_tap && i < UiLayout::menu_capacity && first + i < count; ++i) {
                 if (layout.source_menu_item_rect(i).contains(tap_x, tap_y)) {
-                    view_.menu_selected = i;
+                    view_.menu_selected = first + i;
                     select_menu_item();
                     return true;
                 }
@@ -608,7 +691,7 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
             }
             return dirty;
         }
-        if (view_.modal == ModalKind::ReleaseNotes) {
+        if (view_.modal == ModalKind::ReleaseNotes || view_.modal == ModalKind::Diagnostics) {
             if (up_step && view_.notes_scroll > 0) {
                 --view_.notes_scroll;
                 dirty = true;
@@ -619,7 +702,7 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
             if (b_down || l_down || r_down ||
                 (touch_tap && compute_ui_layout(view_.viewport_w, view_.viewport_h)
                                   .notes_close_btn.contains(tap_x, tap_y))) {
-                view_.modal = ModalKind::None;
+                close_modal();
                 dirty = true;
             }
             return dirty;
@@ -778,6 +861,7 @@ ShellOutcome AppShell::run() {
                                  platform_.viewport_height(),
                                  platform_.read_dark_theme(),
                                  network_ok && platform_.is_network_connected());
+    controller.set_kaihen_runtime(platform_.query_kaihen_runtime());
     platform_.render(controller.view());
 
     for (;;) {

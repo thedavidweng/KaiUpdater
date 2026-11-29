@@ -79,6 +79,15 @@ void AsyncWorker::start_restore_upstream(std::size_t index) {
 void AsyncWorker::start_add_app(std::string input) {
     enqueue({.kind = Task::Kind::AddApp, .text = std::move(input)});
 }
+void AsyncWorker::start_toggle_custom_channel(std::size_t index) {
+    enqueue({.kind = Task::Kind::ToggleChannel, .index = index});
+}
+void AsyncWorker::start_unbind_source(std::size_t index) {
+    enqueue({.kind = Task::Kind::UnbindSource, .index = index});
+}
+void AsyncWorker::start_select_asset(std::size_t index, std::string name) {
+    enqueue({.kind = Task::Kind::SelectAsset, .index = index, .text = std::move(name)});
+}
 void AsyncWorker::start_release_notes(std::size_t index) {
     enqueue({.kind = Task::Kind::ReleaseNotes, .index = index});
 }
@@ -131,6 +140,9 @@ void AsyncWorker::thread_loop() {
         case Task::Kind::ConfirmSource:
         case Task::Kind::BindSource:
         case Task::Kind::RestoreUpstream: handle_source_change(task); break;
+        case Task::Kind::ToggleChannel:
+        case Task::Kind::UnbindSource:
+        case Task::Kind::SelectAsset: handle_edit_source(task); break;
         case Task::Kind::AddApp: handle_add_app(task.text); break;
         case Task::Kind::ReleaseNotes: handle_release_notes(task.index); break;
         case Task::Kind::ResetNetwork: {
@@ -149,6 +161,9 @@ void AsyncWorker::thread_loop() {
 bool AsyncWorker::load_sources(std::string& error) {
     if (!bindings_.load(config_path("bindings.json"), error) ||
         !custom_repos_.load(config_path("custom_repos.json"), error)) return false;
+    if (std::erase_if(custom_repos_.entries, [&](const auto& item) {
+            return bindings_.unbound_targets.contains(item.first.first);
+        }) != 0 && !custom_repos_.save(config_path("custom_repos.json"), error)) return false;
     std::error_code ec;
     const auto legacy = config_path("repos.json");
     if (!std::filesystem::exists(legacy, ec)) {
@@ -162,7 +177,7 @@ bool AsyncWorker::load_sources(std::string& error) {
     bool bindings_changed = false;
     for (const auto& entry : entries) {
         const auto& rel = entry.canonical_target_rel;
-        if (bindings_.entries.contains(rel)) continue;
+        if (bindings_.entries.contains(rel) || bindings_.unbound_targets.contains(rel)) continue;
         custom_changed |= custom_repos_.entries.try_emplace({rel, entry.repo}, entry).second;
         SourceBinding binding;
         binding.canonical_target_rel = rel;
@@ -183,15 +198,23 @@ bool AsyncWorker::set_binding(const SourceBinding& binding, const CustomRepoEntr
         custom_repos_ = std::move(updated);
     }
     auto updated = bindings_;
+    updated.unbound_targets.erase(binding.canonical_target_rel);
     updated.entries.insert_or_assign(binding.canonical_target_rel, binding);
     if (!updated.save(config_path("bindings.json"), error)) return false;
     bindings_ = std::move(updated);
     return true;
 }
 
-void AsyncWorker::publish_inventory(WorkerEvent::Kind kind, bool ok, std::string text) {
+void AsyncWorker::publish_inventory(WorkerEvent::Kind kind, bool ok, std::string text,
+                                    std::optional<std::size_t> focus_index) {
     WorkerEvent event;
     event.kind = kind;
+    event.focus_index = focus_index;
+    if (kind == WorkerEvent::Kind::InventoryLoaded || kind == WorkerEvent::Kind::CheckFinished) {
+        if (const auto* catalog = snapshot()) {
+            event.kaihen_sd = inspect_kaihen_sd_diagnostics(catalog->kaihen, sdmc_root_);
+        }
+    }
     event.ok = ok;
     event.text = std::move(text);
     event.rate_limit_label = format_rate_limit(cache_.rate_limit());
@@ -234,7 +257,7 @@ ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool che
     const SourceBinding* binding = found == bindings_.entries.end() ? nullptr : &found->second;
     auto identified = identify_local_app(local, snapshot(), binding);
     std::string binding_error;
-    if (!binding && identified.level == IdentificationLevel::ExactSha256 && identified.candidates.size() == 1) {
+    if (!binding && !bindings_.unbound_targets.contains(rel) && identified.level == IdentificationLevel::ExactSha256 && identified.candidates.size() == 1) {
         const auto exact = make_catalog_binding(local, identified.candidates.front());
         if (set_binding(exact, nullptr, binding_error)) binding = &bindings_.entries.at(rel);
     }
@@ -285,7 +308,7 @@ ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool che
             if (local.installed && !local.nro.title.empty()) configured.entry.name = local.entry.name;
             app.local = configured;
             const auto key = GitHubClient::make_cache_key(configured.entry);
-            if (!custom_target_eligible(configured.entry, self_nro_rel_path_) || configured.entry.type != PackageType::Nro) {
+            if (!custom_target_eligible(configured.entry, self_nro_rel_path_)) {
                 app = resolve_app_status(configured, {}, self_nro_rel_path_);
             } else if (const auto fetched = fetches.find(key); fetched != fetches.end()) {
                 app = resolve_app_status(configured, fetched->second, self_nro_rel_path_);
@@ -316,10 +339,14 @@ ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool che
                                  binding->source_kind == SourceKind::CatalogPackage
                 ? CatalogAppStatus::StaleMetadata : CatalogAppStatus::UpdateAvailable;
             app.status_detail = "Replace this app with the selected source. Versions from these sources are not compared.";
+            if (!app.has_cryptographic_verification) app.status_detail += " | " + std::string(kLocalHashOnlyLabel);
             app.auto_batch_eligible = false;
             app.explicit_install_confirmation = true;
         }
     }
+    const auto first_custom = custom_repos_.entries.lower_bound({rel, {}});
+    app.has_custom_source = !bindings_.unbound_targets.contains(rel) &&
+                            first_custom != custom_repos_.entries.end() && first_custom->first.first == rel;
     app.identification_level = identified.level;
     app.catalog_candidates = std::move(identified.candidates);
     app.identity_conflict = identified.identity_conflict;
@@ -488,7 +515,7 @@ void AsyncWorker::handle_source_change(const Task& task) {
                     custom.emplace();
                     custom->name = app.local.entry.name;
                     custom->repo = source->repo_slug;
-                    custom->asset = "*.nro";
+                    custom->asset = "*";
                     custom->target = rel;
                     custom->canonical_target_rel = rel;
                     custom->id = rel;
@@ -519,6 +546,56 @@ void AsyncWorker::handle_source_change(const Task& task) {
         }
     }
     publish_inventory(WorkerEvent::Kind::SourceChanged, false, std::move(error));
+}
+
+void AsyncWorker::handle_edit_source(const Task& task) {
+    std::string error;
+    if (!sources_loaded_ || task.index >= apps_.size()) {
+        publish_inventory(WorkerEvent::Kind::SourceChanged, false, "No app selected.");
+        return;
+    }
+    const auto& app = apps_[task.index];
+    const auto rel = app.local.entry.canonical_target_rel;
+    auto definitions = custom_repos_;
+    const bool unbind = task.kind == Task::Kind::UnbindSource;
+    std::string message;
+    if (unbind && (app.binding || app.has_custom_source)) {
+        auto bindings = bindings_;
+        bindings.entries.erase(rel);
+        bindings.unbound_targets.insert(rel);
+        if (bindings.save(config_path("bindings.json"), error)) {
+            bindings_ = std::move(bindings);
+            if (std::erase_if(definitions.entries, [&](const auto& item) { return item.first.first == rel; }) == 0 ||
+                definitions.save(config_path("custom_repos.json"), error)) {
+                custom_repos_ = std::move(definitions);
+                message = "Source removed";
+            }
+        }
+    } else if (app.binding && app.binding->source_kind == SourceKind::CustomRepo) {
+        const auto it = definitions.entries.find({rel, app.binding->repo_slug});
+        if (it == definitions.entries.end()) {
+            error = "Custom source definition is missing.";
+        } else if (task.kind == Task::Kind::ToggleChannel) {
+            it->second.pinned_tag.clear();
+            it->second.prerelease = !it->second.prerelease;
+            message = it->second.prerelease ? "Tracking prereleases" : "Tracking stable releases";
+        } else if (task.kind == Task::Kind::SelectAsset && std::ranges::find(app.candidate_assets, task.text) != app.candidate_assets.end()) {
+            it->second.asset = task.text;
+            message = "Selected " + task.text;
+        } else {
+            error = "The selected source action is unavailable.";
+        }
+        if (error.empty() && definitions.save(config_path("custom_repos.json"), error)) {
+            custom_repos_ = std::move(definitions);
+        }
+    } else {
+        error = "No saved source for this action.";
+    }
+    if (error.empty() || unbind) {
+        rebuild_inventory(error.empty() && task.kind == Task::Kind::ToggleChannel, false, rel);
+        if (error.empty() && task.kind == Task::Kind::ToggleChannel) (void)cache_.save(config_path("cache.json"), error);
+    }
+    publish_inventory(WorkerEvent::Kind::SourceChanged, error.empty(), error.empty() ? message : error);
 }
 
 void AsyncWorker::handle_add_app(std::string_view input) {
@@ -559,7 +636,7 @@ void AsyncWorker::handle_add_app(std::string_view input) {
         entry.repo = source->repo_slug;
         entry.pinned_tag = source->pinned_tag;
         entry.name = source->repo_slug.substr(source->repo_slug.find('/') + 1);
-        entry.asset = "*.nro";
+        entry.asset = "*";
         GitHubClient gh(http_);
         const auto fetch = gh.fetch_release(entry, config_, cache_, now_epoch(), false, &cancel_requested_);
         std::string cache_error;
@@ -568,17 +645,17 @@ void AsyncWorker::handle_add_app(std::string_view input) {
             fail(fetch.error.empty() ? "A GitHub release could not be resolved." : fetch.error);
             return;
         }
-        const auto match = match_release_assets(entry, fetch.release->assets);
-        if (match.status != AssetMatchStatus::Matched) {
-            fail(match.status == AssetMatchStatus::Ambiguous
-                ? "Release has multiple NRO assets. Enter a release tag with a single NRO asset."
-                : "Release has no NRO asset. Enter a release tag containing a Switch 2 NRO.");
+        const auto match = match_custom_release_assets(entry, fetch.release->assets, self_nro_rel_path_);
+        if (match.status == AssetMatchStatus::NotFound) {
+            fail("Release has no eligible NRO or Single-NRO ZIP asset.");
             return;
         }
-        entry.canonical_target_rel = "switch/" + entry.name + "/" + match.asset->name;
+        entry.canonical_target_rel = "switch/" + entry.name + "/" +
+            (match.asset && is_authorized_v1_nro_target("switch/" + match.asset->name, self_nro_rel_path_)
+                ? match.asset->name : entry.name + ".nro");
         entry.id = entry.canonical_target_rel;
         entry.target = entry.canonical_target_rel;
-        entry.asset = match.asset->name;
+        if (match.asset) entry.asset = match.asset->name;
         app = resolve_app_status(local, fetch, self_nro_rel_path_);
         binding.canonical_target_rel = entry.canonical_target_rel;
         binding.repo_slug = entry.repo;
@@ -595,8 +672,23 @@ void AsyncWorker::handle_add_app(std::string_view input) {
         fail("That destination is already in the inventory. Select the app and use Manage Sources.");
         return;
     }
-    if (!app.selected_asset || !app.has_cryptographic_verification) {
-        fail(app.selected_asset ? "The release asset has no published SHA-256 digest." : app.status_detail);
+    if (custom && (!app.candidate_assets.empty() || (can_install_app(app) && !app.has_cryptographic_verification))) {
+        binding.confirmed = true;
+        std::string error;
+        if (!set_binding(binding, &*custom, error)) {
+            fail(error);
+            return;
+        }
+        rebuild_inventory(false);
+        const auto found = std::ranges::find_if(apps_, [&](const auto& row) {
+            return row.local.entry.canonical_target_rel == rel;
+        });
+        publish_inventory(WorkerEvent::Kind::SourceChanged, true, "Tracking " + binding.repo_slug,
+                          static_cast<std::size_t>(found - apps_.begin()));
+        return;
+    }
+    if (!can_install_app(app)) {
+        fail(app.status_detail);
         return;
     }
 
@@ -624,23 +716,24 @@ void AsyncWorker::handle_add_app(std::string_view input) {
 }
 
 void AsyncWorker::handle_release_notes(std::size_t index) {
-    if (index >= apps_.size()) return;
-    const auto& app = apps_[index];
     WorkerEvent event;
     event.kind = WorkerEvent::Kind::ReleaseNotesLoaded;
     event.index = index;
-    if (app.release) {
+    if (index >= apps_.size() || !apps_[index].release) {
+        event.text = "no release selected";
+    } else if (const auto& app = apps_[index]; !app.release->body.empty()) {
+        event.ok = true;
         event.text = app.release->body;
-        if (event.text.empty() && app.binding && app.binding->source_kind == SourceKind::CatalogPackage) {
-            auto entry = app.local.entry;
-            entry.pinned_tag = app.release->tag_name;
-            GitHubClient gh(http_);
-            const auto fetch = gh.fetch_release(entry, config_, cache_, now_epoch(), false, &cancel_requested_);
-            if (fetch.release) event.text = fetch.release->body;
-            else event.text = fetch.error;
-        }
+    } else {
+        auto entry = app.local.entry;
+        entry.pinned_tag = app.release->tag_name;
+        GitHubClient gh(http_);
+        const auto fetch = gh.fetch_release(entry, config_, cache_, now_epoch(), false, &cancel_requested_);
+        std::string error;
+        (void)cache_.save(config_path("cache.json"), error);
+        event.ok = fetch.status == ReleaseFetchStatus::Ok || fetch.status == ReleaseFetchStatus::NotModifiedFromCache;
+        event.text = event.ok ? fetch.release->body : fetch.error;
     }
-    if (event.text.empty()) event.text = "No release notes available.";
     push_event(std::move(event));
 }
 

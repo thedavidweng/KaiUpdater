@@ -20,7 +20,7 @@ Rect UiLayout::filter_rect(std::size_t index) const {
 
 Rect UiLayout::source_menu_item_rect(std::size_t index) const {
     const int top = modal_box.h / 5;
-    const int row = (modal_close_btn.y - modal_box.y - top) / 4;
+    const int row = (modal_close_btn.y - modal_box.y - top) / static_cast<int>(menu_capacity);
     return {modal_box.x + row / 2, modal_box.y + top + row * static_cast<int>(index),
             modal_box.w - row, row};
 }

@@ -35,6 +35,7 @@ public:
     ServiceResult init_shared_font() override;
     void exit_shared_font() override;
 
+    KaihenRuntimeStatus query_kaihen_runtime() override;
     bool read_dark_theme() override;
     bool is_network_connected() override;
 

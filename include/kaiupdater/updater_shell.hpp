@@ -35,6 +35,7 @@ public:
     void set_viewport(std::uint32_t w, std::uint32_t h);
     void set_network_connected(bool connected);
     void set_theme(bool dark);
+    void set_kaihen_runtime(const KaihenRuntimeStatus& runtime);
 
     bool step(const InputSnapshot& input, bool& out_exit_requested);
     std::optional<SwkbdRequest> take_keyboard_request();
@@ -79,6 +80,8 @@ private:
     void open_primary_action();
     void open_batch_confirm();
     void open_notes_modal();
+    void open_diagnostics();
+    void open_asset_picker(std::size_t index);
     void confirm_pending_action();
     void ensure_selection_visible();
 

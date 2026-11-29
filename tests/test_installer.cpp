@@ -1173,6 +1173,31 @@ void test_single_nro_zip_contract() {
         expect_reject(build_zip({locked}), "", "", "Encrypted");
     }
 
+    // The custom ZIP path uses the same Contract 1 extractor with a local hash.
+    {
+        using namespace kaiupdater;
+        LocalInventoryItem local;
+        local.entry = zip_entry;
+        local.entry.asset = "*";
+        local.entry.type = PackageType::Nro;
+        local.installed = true;
+        local.disk_sha256 = old_hash;
+        local.effective_local_version = "0.9.0";
+        ReleaseFetchResult fetch;
+        fetch.status = ReleaseFetchStatus::Ok;
+        fetch.release.emplace().tag_name = "v1.0.0";
+        http.nro_payload = build_zip({stored_member("switch/akira.nro", nro)});
+        fetch.release->assets = {{8, "akira.zip", "https://objects.githubusercontent.com/akira.zip",
+                                  http.nro_payload.size(), {}, {}}};
+        const auto status = resolve_app_status(local, fetch);
+        assert(status.local.entry.type == PackageType::Zip && can_install_app(status));
+        assert(!status.has_cryptographic_verification && status.explicit_install_confirmation);
+        const auto result = installer.install_nro(status, gh, AppConfig{}, state, state_path, nullptr, nullptr, 4010);
+        assert(result.ok && result.installed_sha256 == nro_hash);
+        assert(disk_hash(target_abs) == nro_hash);
+        assert(!std::filesystem::exists(installer.journal_path()));
+    }
+
     (void)zip_left_untouched;
     std::filesystem::remove_all(tmp);
 }

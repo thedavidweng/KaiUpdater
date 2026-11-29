@@ -37,6 +37,9 @@ public:
     void start_bind_source(std::size_t index, std::string input) override;
     void start_restore_upstream(std::size_t index) override;
     void start_add_app(std::string input) override;
+    void start_toggle_custom_channel(std::size_t index) override;
+    void start_unbind_source(std::size_t index) override;
+    void start_select_asset(std::size_t index, std::string name) override;
     void start_release_notes(std::size_t index) override;
     void request_network_reset() override;
     void request_cancel() override;
@@ -46,7 +49,7 @@ public:
 private:
     struct Task {
         enum class Kind { LoadInventory, CheckAll, InstallIndices, BatchInstall, ResetNetwork,
-                          ConfirmSource, BindSource, RestoreUpstream, AddApp, ReleaseNotes };
+                          ConfirmSource, BindSource, RestoreUpstream, ToggleChannel, UnbindSource, SelectAsset, AddApp, ReleaseNotes };
         Kind kind = Kind::LoadInventory;
         bool force_refresh = false;
         std::vector<std::size_t> indices{};
@@ -62,11 +65,13 @@ private:
     void handle_check_all(bool force_refresh);
     void handle_install_indices(const std::vector<std::size_t>& indices, bool batch);
     void handle_source_change(const Task& task);
+    void handle_edit_source(const Task& task);
     void handle_add_app(std::string_view input);
     void handle_release_notes(std::size_t index);
     void rebuild_inventory(bool check_custom, bool force_refresh = false,
                            std::string_view custom_target = {});
-    void publish_inventory(WorkerEvent::Kind kind, bool ok, std::string text);
+    void publish_inventory(WorkerEvent::Kind kind, bool ok, std::string text,
+                           std::optional<std::size_t> focus_index = std::nullopt);
     ManagedAppStatus plan_app(const LocalInventoryItem& local, bool check_custom, bool force_refresh,
                               std::unordered_map<std::string, ReleaseFetchResult>& fetches);
     bool load_sources(std::string& error);

@@ -1,6 +1,7 @@
 #include "switch2_platform.hpp"
 
 #include <algorithm>
+#include <kaihen.h>
 #include <turbojpeg.h>
 #include <switch/applets/swkbd.h>
 
@@ -274,6 +275,55 @@ void Switch2PlatformServices::exit_shared_font() {
         plExit();
         pl_initialized_ = false;
     }
+}
+
+KaihenRuntimeStatus Switch2PlatformServices::query_kaihen_runtime() {
+    KaihenRuntimeStatus out;
+    out.queried = true;
+    out.compiled_protocol_version = HEN_PROTOCOL_VERSION;
+
+    Service ro{};
+    Result rc = kaihenGetRoSession(&ro);
+    if (R_FAILED(rc)) {
+        out.raw_rc = rc;
+        out.status_note = "ldr:ro override unavailable (not launched under kaiHEN hbloader)";
+        return out;
+    }
+    out.ro_session_available = true;
+
+    Service hen{};
+    rc = kaihenOpenHomebrewSession(&ro, &hen);
+    if (R_FAILED(rc)) {
+        out.raw_rc = rc;
+        out.status_note = "kaiHEN homebrew session unavailable";
+        return out;
+    }
+    out.hen_session_available = true;
+
+    HenStatus status{};
+    rc = henGetStatus(&hen, &status);
+    if (R_SUCCEEDED(rc)) {
+        out.process_id = status.process_id;
+        out.protocol_version = status.protocol_version;
+        out.initialization_result = status.initialization_result;
+    } else {
+        out.raw_rc = rc;
+        out.status_note = "kaiHEN status query failed";
+    }
+
+    u32 count = 0;
+    if (R_SUCCEEDED(henGetPluginCount(&hen, &count))) {
+        count = std::min(count, 32u);
+        for (u32 i = 0; i < count; ++i) {
+            HenPluginName plugin{};
+            if (R_SUCCEEDED(henGetPluginName(&hen, i, &plugin))) {
+                const auto end = std::ranges::find(plugin.name, '\0');
+                out.published_plugins.emplace_back(plugin.name, end);
+            }
+        }
+    }
+    serviceClose(&hen);
+    return out;
 }
 
 bool Switch2PlatformServices::read_dark_theme() {

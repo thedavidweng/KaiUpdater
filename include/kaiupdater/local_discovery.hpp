@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <set>
 
 #include "kaiupdater/catalog_client.hpp"
 #include "kaiupdater/install_state.hpp"
@@ -28,6 +29,7 @@ struct SourceBinding {
 
 struct SourceBindingStore {
     std::map<std::string, SourceBinding> entries;
+    std::set<std::string> unbound_targets;
     bool load(const std::filesystem::path& path, std::string& error);
     bool save(const std::filesystem::path& path, std::string& error) const;
 };

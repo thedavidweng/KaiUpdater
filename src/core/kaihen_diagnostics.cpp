@@ -376,17 +376,23 @@ std::string KaihenDiagnosticsReport::format_matched_release_summary() const {
     text += verdict_label(sd.fingerprint_verdict);
     if (!sd.matched_tags.empty()) {
         text += " (";
-        text += join_comma(sd.matched_tags);
+        for (std::size_t i = 0; i < sd.matched_tags.size(); ++i) {
+            if (i != 0) text += " / ";
+            text += sd.matched_tags[i];
+        }
         text += ")";
     }
-    text += ". hbmenu: ";
+    if (sd.detected_layout) {
+        text += *sd.detected_layout == KaihenLayout::SdcardPrefixed ? "\nLayout: sdcard_prefixed" : "\nLayout: flat_legacy";
+    }
+    text += "\nhbmenu.nro: ";
     text += hbmenu_label(sd.hbmenu_status);
     if (!sd.hbmenu_rel_path.empty()) {
         text += " (";
         text += sd.hbmenu_rel_path;
         text += ")";
     }
-    text += ". upstream: ";
+    text += "\nUpstream: ";
     text += upstream_label(sd.upstream_comparison);
     if (!sd.latest_upstream_tag.empty()) {
         text += " (latest ";
@@ -399,32 +405,30 @@ std::string KaihenDiagnosticsReport::format_matched_release_summary() const {
 
 std::string KaihenDiagnosticsReport::format_runtime_summary() const {
     if (!runtime.queried) return "kaiHEN runtime: not queried.";
-    if (!runtime.ro_session_available) return "kaiHEN runtime: ldr:ro unavailable.";
-    if (runtime.initialization_result != 0) {
-        return "kaiHEN runtime: initialization failed (result " +
-               std::to_string(runtime.initialization_result) + ").";
+    const bool available = runtime.ro_session_available && runtime.hen_session_available && runtime.raw_rc == 0;
+    std::string text = available && runtime.initialization_result == 0 ?
+        "kaiHEN runtime: active" : "kaiHEN runtime: unavailable";
+    if (available) {
+        text += "\nHEN PID " + std::to_string(runtime.process_id) +
+                ", protocol " + std::to_string(runtime.protocol_version) +
+                " (compiled " + std::to_string(runtime.compiled_protocol_version) + ")";
+        text += "\nInitialization Result: " + std::to_string(runtime.initialization_result);
+        if (runtime.initialization_result != 0) text += " (initialization failed)";
+    } else {
+        if (!runtime.ro_session_available) text += " (ldr:ro unavailable)";
+        text += ". Compiled protocol " + std::to_string(runtime.compiled_protocol_version);
+        if (runtime.raw_rc != 0) text += ", IPC Result " + std::to_string(runtime.raw_rc);
     }
-    std::string text = "kaiHEN runtime: active";
-    if (!runtime.hen_session_available) text += " (hen session unavailable)";
-    text += ", protocol ";
-    text += std::to_string(runtime.protocol_version);
-    text += " (compiled ";
-    text += std::to_string(runtime.compiled_protocol_version);
-    text += ")";
-    if (!runtime.published_plugins.empty()) {
-        text += ", plugins ";
-        text += join_comma(runtime.published_plugins);
-    }
-    text += ".";
-    if (!runtime.status_note.empty()) {
-        text += " ";
-        text += runtime.status_note;
+    if (!runtime.status_note.empty()) text += "\n" + runtime.status_note;
+    if (runtime.hen_session_available) {
+        text += "\nActive IPC plugins: ";
+        text += runtime.published_plugins.empty() ? "none reported" : join_comma(runtime.published_plugins);
     }
     return text;
 }
 
 std::string KaihenDiagnosticsReport::format_system_json_summary() const {
-    std::string text = "system.json: ";
+    std::string text = "sdmc:/kaihen/system.json: ";
     text += system_json_label(sd.system_json_status);
     text += ".";
     if (!sd.declared_shared_libraries.empty()) {
@@ -442,6 +446,10 @@ std::string KaihenDiagnosticsReport::format_system_json_summary() const {
         text += sd.system_json_error;
         if (text.back() != '.') text += '.';
     }
+    text += "\nsdmc:/kaihen/lib/: ";
+    text += sd.present_lib_files.empty() ? "none" : join_comma(sd.present_lib_files);
+    text += "\nsdmc:/kaihen/plugins/: ";
+    text += sd.present_plugin_files.empty() ? "none" : join_comma(sd.present_plugin_files);
     return text;
 }
 

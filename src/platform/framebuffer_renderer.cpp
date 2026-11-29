@@ -938,10 +938,11 @@ void FramebufferRenderer::render_list(const RenderSurface& s,
         const auto local = row.local_version.empty() ?
             (row.installed ? (row.repo.empty() ? row.target_rel : "Version unavailable") : "Not installed") :
             row.local_version;
-        const std::string from = (row.repo.empty() ? "" : row.repo + "  ·  ") + local;
+        const std::string from = row.local_hash_only ? std::string(kLocalHashOnlyLabel) :
+            (row.repo.empty() ? "" : row.repo + "  ·  ") + local;
         const int sub_y = r.y + sc(86);
-        draw_text(s, text_x, sub_y, sub_px, from, pal.text_faint, text_w);
-        if (!row.remote_version.empty() && is_actionable(row.status)) {
+        draw_text(s, text_x, sub_y, sub_px, from, row.local_hash_only ? pal.warning : pal.text_faint, text_w);
+        if (!row.local_hash_only && !row.remote_version.empty() && is_actionable(row.status)) {
             const int from_w = measure_text_width(from, sub_px);
             const int arrow_w = sc(22);
             const float ax0 = static_cast<float>(text_x + from_w + sc(14));
@@ -978,10 +979,12 @@ void FramebufferRenderer::render_footer(const RenderSurface& s,
     std::vector<Hint> hints;
     switch (view.modal) {
     case ModalKind::SourceMenu:
+    case ModalKind::AssetPicker:
     case ModalKind::ConfirmAction:
         hints = {{'A', "OK"}, {'B', "Cancel"}};
         break;
     case ModalKind::ReleaseNotes:
+    case ModalKind::Diagnostics:
         hints = {{'B', "Close"}};
         break;
     case ModalKind::Progress:
@@ -997,7 +1000,7 @@ void FramebufferRenderer::render_footer(const RenderSurface& s,
             if (!view.rows.empty()) {
                 const auto& row = view.rows[std::min(view.selected, view.rows.size() - 1)];
                 hints.push_back({'A', row.catalog_status == CatalogAppStatus::SourceConfirmationRequired
-                    ? "Confirm Source" : primary_action_label(row.status)});
+                    ? "Confirm Source" : row.can_select_asset ? "Select Asset" : primary_action_label(row.status)});
             }
             hints.insert(hints.end(), {{'X', "Check All"}, {'Y', "Update All"}, {'-', "Manage Sources"}, {'+', "Exit"}});
         }
@@ -1074,7 +1077,7 @@ void FramebufferRenderer::render_modal(const RenderSurface& s,
     const RgbaColor rule = with_alpha(pal.text_faint, 110);
     const DialogItem gap{DialogItem::Kind::Gap, {}, {}, 0, sc(14)};
 
-    if (view.modal == ModalKind::ReleaseNotes) {
+    if (view.modal == ModalKind::ReleaseNotes || view.modal == ModalKind::Diagnostics) {
         draw_dialog_frame(s, lay.notes_box, pal);
         render_release_notes(s, view, pal, lay);
         return;
@@ -1106,10 +1109,16 @@ void FramebufferRenderer::render_modal(const RenderSurface& s,
         return;
     }
 
-    if (view.modal == ModalKind::SourceMenu) {
+    if (view.modal == ModalKind::SourceMenu || view.modal == ModalKind::AssetPicker) {
         draw_text_centered(s, box.x + box.w / 2, box.y + sc(66), sc(36), view.modal_title, pal.text_primary, box.w);
-        for (std::size_t i = 0; i < view.menu_items.size(); ++i) {
-            draw_dialog_button(s, lay.source_menu_item_rect(i), view.menu_items[i], view.menu_selected == i, pal);
+        const auto first = view.menu_selected / UiLayout::menu_capacity * UiLayout::menu_capacity;
+        for (std::size_t i = 0; i < UiLayout::menu_capacity && first + i < view.menu_items.size(); ++i) {
+            const auto index = first + i;
+            draw_dialog_button(s, lay.source_menu_item_rect(i), view.menu_items[index], view.menu_selected == index, pal);
+        }
+        if (view.menu_items.size() > UiLayout::menu_capacity) {
+            const auto position = std::to_string(view.menu_selected + 1) + " / " + std::to_string(view.menu_items.size());
+            draw_text(s, box.x + box.w - sc(110), box.y + sc(66), sc(23), position, pal.text_secondary, sc(85));
         }
         fill_rect(s, box.x, lay.modal_close_btn.y, box.w, rule_t, rule);
         draw_dialog_button(s, lay.modal_close_btn, "Close", false, pal);
@@ -1135,7 +1144,7 @@ void FramebufferRenderer::render_modal(const RenderSurface& s,
         for (int i = 0; i < capacity && start + i < static_cast<int>(lines.size()); ++i) {
             const auto& line = lines[start + i];
             draw_text(s, box.x + pad, centered_baseline(top + i * line_h, line_h, body_px), body_px,
-                      line, line.starts_with("WARNING") ? pal.warning : pal.text_secondary, box.w - 2 * pad);
+                      line, (line.starts_with("WARNING") || line.find(kLocalHashOnlyLabel) != std::string::npos) ? pal.warning : pal.text_secondary, box.w - 2 * pad);
         }
         if (last > 0) {
             const int thumb_h = sc(36);

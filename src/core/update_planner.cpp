@@ -18,7 +18,34 @@ void apply_version(ManagedAppStatus& out, const VersionBuildEvaluation& version)
     out.status_detail = catalog_app_status_label(version.status);
 }
 
+bool is_zip_asset(std::string_view name) {
+    const auto ext = name.substr(name.size() < 4 ? 0 : name.size() - 4);
+    return ext.size() == 4 && ext[0] == '.' && (ext[1] == 'z' || ext[1] == 'Z') &&
+           (ext[2] == 'i' || ext[2] == 'I') && (ext[3] == 'p' || ext[3] == 'P');
+}
+
 } // namespace
+
+AssetMatchResult match_custom_release_assets(const RepositoryEntry& entry, std::span<const ReleaseAsset> assets,
+                                             std::string_view self_nro_rel_path) {
+    auto query = entry;
+    if (query.asset.empty()) query.asset = "*";
+    std::vector<ReleaseAsset> eligible;
+    for (const auto& asset : assets) {
+        if (asset.name == query.sha256_asset || (query.sha256_asset.empty() && asset.name == "SHA256SUMS")) {
+            if (query.sha256_asset.empty()) query.sha256_asset = asset.name;
+            eligible.push_back(asset);
+            continue;
+        }
+        if (asset.name.find_first_of("/\\:*?") != std::string::npos) continue;
+        auto target = "switch/" + asset.name;
+        if (is_zip_asset(asset.name)) target.replace(target.size() - 4, 4, ".nro");
+        if (is_authorized_v1_nro_target(target, self_nro_rel_path) && is_eligible_component(target)) {
+            eligible.push_back(asset);
+        }
+    }
+    return match_release_assets(query, eligible);
+}
 
 ManagedAppStatus resolve_app_status(const LocalInventoryItem& local, const ReleaseFetchResult& fetch,
                                     std::string_view self_nro_rel_path) {
@@ -38,10 +65,10 @@ ManagedAppStatus resolve_app_status(const LocalInventoryItem& local, const Relea
         out.status_detail = "Protected or ineligible source or destination";
         return out;
     }
-    if (local.entry.type != PackageType::Nro) {
+    if (local.entry.type == PackageType::Zip && !local.entry.extract_to.empty()) {
         out.status = UpdateStatus::UnsupportedPackageType;
         out.catalog_status = CatalogAppStatus::UnsupportedPackageOrAsset;
-        out.status_detail = "Custom ZIP packages require reviewed Single-NRO ZIP metadata";
+        out.status_detail = "Managed-resource ZIP packages are unsupported";
         return out;
     }
 
@@ -54,28 +81,23 @@ ManagedAppStatus resolve_app_status(const LocalInventoryItem& local, const Relea
     }
 
     out.release = fetch.release;
-    const AssetMatchResult match = match_release_assets(local.entry, fetch.release->assets);
+    const AssetMatchResult match = match_custom_release_assets(local.entry, fetch.release->assets, self_nro_rel_path);
     if (!match.asset || match.status != AssetMatchStatus::Matched) {
         out.status = UpdateStatus::AmbiguousAsset;
         out.catalog_status = CatalogAppStatus::UnsupportedPackageOrAsset;
-        out.ambiguous_candidates = match.candidate_names;
+        out.candidate_assets = match.candidate_names;
         out.status_detail = match.candidate_names.empty()
             ? "No release asset matched '" + local.entry.asset + "'"
-            : "Multiple assets matched '" + local.entry.asset + "'. Use a release tag or configure an exact asset name.";
+            : "Multiple assets matched '" + local.entry.asset + "'. Press A to select an asset.";
         return out;
     }
     const auto& asset = *match.asset;
-    if (asset.name.find_first_of("/\\:") != std::string::npos ||
-        !is_authorized_v1_nro_target("switch/" + asset.name, self_nro_rel_path) ||
-        !is_eligible_component(asset.name)) {
-        out.status = UpdateStatus::UnsupportedPackageType;
-        out.catalog_status = CatalogAppStatus::UnsupportedPackageOrAsset;
-        out.status_detail = "Release asset is ineligible";
-        return out;
-    }
-
     out.selected_asset = match.asset;
-    out.checksum_asset = match.checksum_asset;
+    const bool zip = is_zip_asset(asset.name);
+    out.local.entry.type = zip ? PackageType::Zip : PackageType::Nro;
+    const std::string_view upstream_nro_sha256 = zip ? std::string_view{} : asset.sha256_digest;
+    out.selected_asset->content_type.clear();
+    if (asset.sha256_digest.empty() || !local.entry.sha256_asset.empty()) out.checksum_asset = match.checksum_asset;
     if (!local.entry.sha256_asset.empty() && !out.checksum_asset) {
         out.configured_checksum_missing = true;
         out.status = UpdateStatus::MissingChecksumManifest;
@@ -89,16 +111,16 @@ ManagedAppStatus resolve_app_status(const LocalInventoryItem& local, const Relea
         out.status = UpdateStatus::NotInstalled;
         out.catalog_status = CatalogAppStatus::UpdateAvailable;
         out.status_detail = "Target NRO is missing. Press A to install.";
-    } else if (!asset.sha256_digest.empty() && local.disk_sha256 == asset.sha256_digest) {
+    } else if (!upstream_nro_sha256.empty() && local.disk_sha256 == upstream_nro_sha256) {
         out.status = UpdateStatus::UpToDate;
         out.catalog_status = CatalogAppStatus::UpToDate;
         out.status_detail = "The installed NRO matches the release asset SHA-256.";
     } else {
         apply_version(out, evaluate_version_and_build({
-            local.effective_local_version, {}, fetch.release->tag_name, local.disk_sha256, asset.sha256_digest, true}));
+            local.effective_local_version, {}, fetch.release->tag_name, local.disk_sha256, upstream_nro_sha256, true}));
         out.status_detail += ". Best-effort comparison using GitHub tag " + fetch.release->tag_name + ".";
     }
-    if (!out.has_cryptographic_verification) out.status_detail += " [UNVERIFIED: no digest/checksum]";
+    if (!out.has_cryptographic_verification) out.status_detail += " | " + std::string(kLocalHashOnlyLabel);
     if (fetch.freshness == ReleaseFreshness::StaleCache || fetch.freshness == ReleaseFreshness::StaleOnRateLimit) {
         out.status_detail += " Release metadata is cached.";
     }

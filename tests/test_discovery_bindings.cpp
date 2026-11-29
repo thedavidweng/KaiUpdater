@@ -100,6 +100,7 @@ public:
     std::string snapshot;
     std::string date = "Thu, 03 Dec 2099 00:00:00 GMT";
     std::string release;
+    std::function<HttpResponse(const HttpRequest&)> release_response;
     std::vector<std::string> requests;
     std::vector<std::string> downloads;
     Bytes download;
@@ -113,6 +114,7 @@ public:
             result.body = snapshot;
             result.headers.push_back({"Date", date});
         } else {
+            if (release_response) return release_response(request);
             result.body = release;
         }
         return result;
@@ -417,6 +419,246 @@ void test_legacy_migration() {
     assert(migrated.find("\"schema_version\": 2") != std::string::npos);
     assert(migrated.find("|switch/") == std::string::npos);
     assert(fs::exists(sd.config("repos.json")));
+
+    worker.start_unbind_source(index_of(event, "switch/Legacy.nro"));
+    event = await(worker, Kind::SourceChanged);
+    assert(event.ok && event.apps.empty());
+    worker.shutdown();
+    AsyncWorker restarted(http, sd.root);
+    restarted.start_load_inventory();
+    event = await(restarted, Kind::InventoryLoaded);
+    assert(event.ok && event.apps.empty());
+}
+
+struct ControllerDriver {
+    UpdaterController controller;
+    bool exit_requested = false;
+
+    explicit ControllerDriver(WorkerBackend& worker) : controller(worker) {}
+
+    void press(InputSnapshot buttons) {
+        controller.step({}, exit_requested);
+        controller.step(buttons, exit_requested);
+    }
+
+    void idle() {
+        for (int i = 0; controller.view().busy && i < 1000; ++i) {
+            controller.step({}, exit_requested);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        assert(!controller.view().busy);
+    }
+
+    void menu(std::string_view item) {
+        press({.minus_held = true});
+        const auto& view = controller.view();
+        assert(view.modal == ModalKind::SourceMenu);
+        const auto found = std::ranges::find(view.menu_items, item);
+        assert(found != view.menu_items.end());
+        for (auto it = view.menu_items.begin(); it != found; ++it) press({.down_held = true});
+        press({.a_held = true});
+    }
+};
+
+void test_diagnostics_modal_uses_worker_sd_reports() {
+    Scratch sd;
+    const auto installed_release = [](std::string_view tag, std::string_view contents) {
+        return R"({"tag":")" + std::string(tag) +
+            R"(","published_at":"2099-12-01T00:00:00Z","layout":"sdcard_prefixed",)"
+            R"("required_files":{"kaihen/bin/hen/main":")" + sha256_hex(contents) +
+            R"("},"optional_files":{"hbmenu.nro":")" + sha256_hex("official hbmenu") + R"("}})";
+    };
+    auto snapshot = catalog({});
+    const auto releases = snapshot.find("\"releases\":[");
+    assert(releases != std::string::npos);
+    snapshot.resize(releases);
+    snapshot += "\"releases\":[" + installed_release("20261128.1", "new") + "," +
+        installed_release("20261127.1", "shared") + "," + installed_release("20261127", "shared") + "]}}";
+    put(sd.config("catalog_v1.json"), snapshot);
+    put(sd.root / "kaihen/bin/hen/main", "new");
+    put(sd.root / "kaihen/system.json", R"({"libraries":["libounce.so.1"]})");
+    put(sd.root / "kaihen/lib/libounce.so.1", "library");
+    put(sd.root / "kaihen/plugins/ftpd.nso", "plugin");
+    put(sd.root / "hbmenu.nro", "official hbmenu");
+
+    Http http;
+    http.snapshot = snapshot;
+    AsyncWorker worker(http, sd.root);
+    ControllerDriver ui(worker);
+    KaihenRuntimeStatus runtime;
+    runtime.queried = runtime.ro_session_available = runtime.hen_session_available = true;
+    runtime.protocol_version = 13;
+    runtime.compiled_protocol_version = 12;
+    runtime.process_id = 42;
+    runtime.published_plugins = {"ftpd"};
+    ui.controller.set_kaihen_runtime(runtime);
+    ui.idle();
+    ui.menu("kaiHEN System Diagnostics (Read-Only)");
+    const auto& view = ui.controller.view();
+    assert(view.modal == ModalKind::Diagnostics);
+    assert(view.kaihen_diagnostics.sd.fingerprint_verdict == SdFingerprintVerdict::MatchedRelease);
+    for (const std::string_view expected : {"HEN PID 42", "protocol 13", "Active IPC plugins: ftpd", "20261128.1",
+             "sdcard_prefixed", "hbmenu.nro: official match", "system.json: valid", "libounce.so.1", "ftpd.nso",
+             "Read-only diagnostic: KaiUpdater never modifies kaiHEN, hbmenu, plugins, or bootstrap.bin."}) {
+        assert(view.modal_body.find(expected) != std::string::npos);
+    }
+    ui.press({.down_held = true});
+    assert(view.notes_scroll == 1);
+    ui.press({.b_held = true});
+
+    put(sd.root / "kaihen/bin/hen/main", "shared");
+    assert(fs::remove(sd.root / "kaihen/lib/libounce.so.1"));
+    ui.press({.x_held = true});
+    ui.idle();
+    ui.menu("kaiHEN System Diagnostics (Read-Only)");
+    assert(view.kaihen_diagnostics.sd.fingerprint_verdict == SdFingerprintVerdict::AmbiguousReleaseSet);
+    assert(view.modal_body.find("20261127.1 / 20261127") != std::string::npos);
+    assert(view.modal_body.find("system.json: missing libraries") != std::string::npos);
+}
+
+void test_catalog_release_notes_revalidate_on_reopen() {
+    Scratch sd;
+    const auto latest = nro("2.0");
+    const Package pkg{"starship", "team/starship", 33, sha256_hex(latest), latest.size()};
+    put(sd.config("catalog_v1.json"), catalog({pkg}));
+    put(sd.root / "switch/starship.nro", nro("1.0"));
+    SourceBindingStore bindings;
+    auto& binding = bindings.entries["switch/starship.nro"];
+    binding.canonical_target_rel = "switch/starship.nro";
+    binding.repo_slug = pkg.repo;
+    binding.package_id = pkg.id;
+    binding.github_repo_id = pkg.repo_id;
+    binding.source_kind = SourceKind::CatalogPackage;
+    binding.confirmed = true;
+    std::string error;
+    assert(bindings.save(sd.config("bindings.json"), error));
+
+    Http http;
+    http.snapshot = catalog({pkg});
+    const std::string etag = "\"notes-version\"";
+    http.release_response = [&](const HttpRequest& request) {
+        assert(request.url == "https://api.github.com/repos/team/starship/releases/tags/release");
+        const auto conditional = std::ranges::find(request.headers, "If-None-Match", &HttpHeader::name);
+        HttpResponse result;
+        if (http.requests.size() == 1) {
+            assert(conditional == request.headers.end());
+            result.status_code = 200;
+            result.headers = {{"ETag", etag}};
+            result.body = R"({"tag_name":"release","body":"# Changes\n- Fix a crash"})";
+        } else {
+            assert(conditional != request.headers.end() && conditional->value == etag);
+            if (http.requests.size() == 2) result.status_code = 304;
+            else result.error = "offline";
+        }
+        return result;
+    };
+    AsyncWorker worker(http, sd.root);
+    ControllerDriver ui(worker);
+    ui.idle();
+    const auto& view = ui.controller.view();
+    assert(view.rows.front().status == UpdateStatus::UpdateAvailable);
+    constexpr std::string_view loading = "Loading release notes from GitHub...";
+    const auto open_and_expect = [&](std::string_view expected) {
+        ui.menu("View Release Notes");
+        assert(view.modal == ModalKind::ReleaseNotes && view.modal_body == loading);
+        for (int i = 0; view.modal_body == loading && i < 1000; ++i) {
+            ui.controller.step({}, ui.exit_requested);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        assert(view.modal == ModalKind::ReleaseNotes && view.modal_body == expected);
+        assert(view.rows.front().status == UpdateStatus::UpdateAvailable);
+        ui.press({.b_held = true});
+    };
+    open_and_expect("# Changes\n- Fix a crash");
+    ReleaseCacheStore cache;
+    assert(cache.load(sd.config("cache.json"), error));
+    assert(cache.find("team/starship|tag|release")->etag == etag);
+    open_and_expect("# Changes\n- Fix a crash");
+    open_and_expect("Release notes unavailable (offline). Package metadata and updates remain available from catalog.");
+    assert(http.requests.size() == 3);
+}
+
+void test_custom_source_management_with_local_hash_only() {
+    Scratch sd;
+    Http http;
+    http.download = nro("2.0");
+    const auto asset = [&](unsigned id, std::string_view name) {
+        return R"({"id":)" + std::to_string(id) + R"(,"name":")" + std::string(name) +
+            R"(","browser_download_url":"https://github.com/team/custom/releases/download/v2/)" +
+            std::string(name) + R"(","size":)" + std::to_string(http.download.size()) + "}";
+    };
+    http.release = R"({"id":8,"tag_name":"v2.0","assets":[)" + asset(7, "Custom.zip") + "," +
+        asset(9, "Custom-ja.NRO") + "," + asset(10, "hbmenu.nro") + "]}";
+    const auto prerelease = R"([{"id":11,"tag_name":"v3.0-rc.1","prerelease":true,"assets":[)" +
+        asset(12, "Custom-ja.NRO") + "]}]";
+    http.release_response = [&](const HttpRequest& request) {
+        HttpResponse result;
+        result.status_code = 200;
+        result.body = request.url.ends_with("/releases?per_page=10") ? prerelease : http.release;
+        return result;
+    };
+    AsyncWorker worker(http, sd.root);
+    ControllerDriver ui(worker);
+    ui.idle();
+    ui.menu("Add App from GitHub URL");
+    assert(ui.controller.take_keyboard_request());
+    ui.controller.on_keyboard_submitted({true, "team/custom"});
+    ui.idle();
+
+    const auto& view = ui.controller.view();
+    assert(view.modal == ModalKind::AssetPicker);
+    assert((view.menu_items == std::vector<std::string>{"Custom.zip", "Custom-ja.NRO"}));
+    assert(http.downloads.empty());
+    ui.press({.down_held = true});
+    ui.press({.a_held = true});
+    ui.idle();
+    assert(view.modal == ModalKind::None && view.rows.size() == 1);
+
+    const std::string target = "switch/custom/custom.nro";
+    std::string error;
+    CustomRepoStore definitions;
+    assert(definitions.load(sd.config("custom_repos.json"), error));
+    assert(definitions.entries.at({target, "team/custom"}).asset == "Custom-ja.NRO");
+    assert(view.rows.front().local_hash_only && !view.rows.front().has_cryptographic_verification);
+    assert(view.rows.front().status_detail.find("local hash only") != std::string::npos);
+    ui.press({.y_held = true});
+    assert(view.modal_title == "No Eligible Batch Updates");
+    assert(http.downloads.empty() && !fs::exists(sd.root / target));
+    ui.press({.b_held = true});
+
+    ui.press({.a_held = true});
+    assert(view.modal == ModalKind::ConfirmAction && !view.modal_focus_confirm);
+    assert(view.modal_body.find(kLocalHashOnlyLabel) != std::string::npos);
+    assert(http.downloads.empty());
+    ui.press({.right_held = true});
+    ui.press({.a_held = true});
+    ui.idle();
+    assert(http.downloads.size() == 1);
+    assert(parse_nro_file(sd.root / target).display_version == "2.0");
+
+    ui.menu("Switch Channel: Stable -> Prerelease");
+    ui.idle();
+    assert(http.requests.back().ends_with("/releases?per_page=10"));
+    assert(view.rows.front().remote_version == "v3.0-rc.1");
+    assert(view.rows.front().status == UpdateStatus::UpdateAvailable);
+    assert(definitions.load(sd.config("custom_repos.json"), error));
+    assert(definitions.entries.at({target, "team/custom"}).prerelease);
+
+    ui.menu("Switch Channel: Prerelease -> Stable");
+    ui.idle();
+    assert(http.requests.back().ends_with("/releases/latest"));
+    assert(view.rows.front().remote_version == "v2.0");
+    assert(definitions.load(sd.config("custom_repos.json"), error));
+    assert(!definitions.entries.at({target, "team/custom"}).prerelease);
+
+    ui.menu("Unbind / Remove Custom Source");
+    ui.idle();
+    assert(view.rows.size() == 1 && view.rows.front().installed && view.rows.front().repo.empty());
+    assert(definitions.load(sd.config("custom_repos.json"), error) && definitions.entries.empty());
+    SourceBindingStore bindings;
+    assert(bindings.load(sd.config("bindings.json"), error) && bindings.entries.empty());
+    std::string sha;
+    assert(sha256_file(sd.root / target, sha, error) && sha == sha256_hex(http.download));
 }
 
 class KeyboardPlatform final : public PlatformServices {
@@ -529,4 +771,7 @@ int main() {
     test_single_heuristic_survives_restart();
     test_exact_matches_and_freshness();
     test_keyboard_add_app();
+    test_diagnostics_modal_uses_worker_sd_reports();
+    test_custom_source_management_with_local_hash_only();
+    test_catalog_release_notes_revalidate_on_reopen();
 }

@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "kaiupdater/kaihen_diagnostics.hpp"
 #include "kaiupdater/update_planner.hpp"
 
 namespace kaiupdater {
@@ -71,6 +72,8 @@ struct UiAppRow {
     bool has_cryptographic_verification = false;
     bool from_cache = false;
     bool installed = false;
+    bool local_hash_only = false;
+    bool can_select_asset = false;
     std::shared_ptr<const DecodedIcon> icon;
 };
 
@@ -81,6 +84,8 @@ enum class ModalKind {
     None,
     ConfirmAction,
     SourceMenu,
+    AssetPicker,
+    Diagnostics,
     ReleaseNotes,
     Progress,
     Error,
@@ -104,6 +109,7 @@ struct UpdaterView {
     std::size_t scroll_offset = 0;
     std::size_t visible_rows = 8;
 
+    KaihenDiagnosticsReport kaihen_diagnostics;
     ModalKind modal = ModalKind::None;
     std::string modal_title;
     std::string modal_body;
@@ -151,6 +157,8 @@ struct WorkerEvent {
     std::size_t succeeded = 0;
     std::size_t failed = 0;
     bool recovery_required = false;
+    std::optional<KaihenSdDiagnostics> kaihen_sd{};
+    std::optional<std::size_t> focus_index{};
 };
 
 class WorkerBackend {
@@ -165,6 +173,9 @@ public:
     virtual void start_bind_source(std::size_t, std::string) {}
     virtual void start_restore_upstream(std::size_t) {}
     virtual void start_add_app(std::string) {}
+    virtual void start_toggle_custom_channel(std::size_t) {}
+    virtual void start_unbind_source(std::size_t) {}
+    virtual void start_select_asset(std::size_t, std::string) {}
     virtual void start_release_notes(std::size_t) {}
     virtual void request_network_reset() = 0;
     virtual void request_cancel() = 0;
@@ -205,6 +216,7 @@ public:
     virtual ServiceResult init_shared_font() = 0;
     virtual void exit_shared_font() = 0;
 
+    virtual KaihenRuntimeStatus query_kaihen_runtime() { return {}; }
     virtual bool read_dark_theme() = 0;
     virtual bool is_network_connected() = 0;
 

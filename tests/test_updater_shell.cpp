@@ -22,6 +22,7 @@ public:
     bool shutdown_called = false;
     std::size_t source_index = 0;
     std::string confirmed_package;
+    std::vector<std::size_t> notes_requests;
     std::vector<std::size_t> installed_indices;
     std::vector<kaiupdater::WorkerEvent> queued;
 
@@ -34,6 +35,7 @@ public:
         source_index = index;
         confirmed_package = std::move(package_id);
     }
+    void start_release_notes(std::size_t index) override { notes_requests.push_back(index); }
     void request_network_reset() override { reset_called = true; }
     void request_cancel() override { cancel_called = true; }
     void shutdown() override { shutdown_called = true; }
@@ -421,6 +423,50 @@ void test_filters_fork_confirmation_and_reinstall() {
     assert(worker.installed_indices == std::vector<std::size_t>{1});
 }
 
+void test_release_notes_loading_and_failure() {
+    using namespace kaiupdater;
+    MockWorker worker;
+    UpdaterController controller(worker);
+    WorkerEvent inventory;
+    inventory.kind = WorkerEvent::Kind::InventoryLoaded;
+    inventory.ok = true;
+    inventory.apps = {make_item("App", "1.0", "v2.0", UpdateStatus::UpdateAvailable)};
+    inventory.apps.front().catalog_status = CatalogAppStatus::UpdateAvailable;
+    inventory.apps.front().release->body.clear();
+    worker.queued.push_back(inventory);
+    bool exit_requested = false;
+    const auto press = [&](InputSnapshot buttons) {
+        controller.step({}, exit_requested);
+        controller.step(buttons, exit_requested);
+    };
+    const auto open_notes = [&] {
+        press({.minus_held = true});
+        const auto& view = controller.view();
+        while (view.menu_items[view.menu_selected] != "View Release Notes") press({.down_held = true});
+        press({.a_held = true});
+        assert(view.modal == ModalKind::ReleaseNotes);
+        assert(view.modal_body == "Loading release notes from GitHub...");
+    };
+    open_notes();
+    assert(worker.notes_requests == std::vector<std::size_t>{0});
+    worker.queued.push_back({.kind = WorkerEvent::Kind::ReleaseNotesLoaded, .ok = true, .text = "# Changes\n- Fixed playback",
+                             .rate_limit_label = {}, .apps = {}, .icons = {}, .single_app = {}});
+    press({.down_held = true});
+    assert(controller.view().modal_body == "# Changes\n- Fixed playback");
+    assert(controller.view().notes_scroll == 1);
+    press({.b_held = true});
+
+    open_notes();
+    assert(worker.notes_requests.size() == 2);
+    worker.queued.push_back({.kind = WorkerEvent::Kind::ReleaseNotesLoaded, .text = "offline",
+                             .rate_limit_label = {}, .apps = {}, .icons = {}, .single_app = {}});
+    controller.step({}, exit_requested);
+    assert(controller.view().modal == ModalKind::ReleaseNotes);
+    assert(controller.view().modal_body ==
+        "Release notes unavailable (offline). Package metadata and updates remain available from catalog.");
+    assert(controller.view().rows.front().catalog_status == CatalogAppStatus::UpdateAvailable);
+}
+
 void test_release_notes_touch_close() {
     MockWorker worker;
     kaiupdater::UpdaterController ctrl(worker);
@@ -454,6 +500,7 @@ int main() {
     test_async_worker_end_to_end();
     test_ui_layout_geometry();
     test_release_notes_touch_close();
+    test_release_notes_loading_and_failure();
     test_filters_fork_confirmation_and_reinstall();
     return 0;
 }

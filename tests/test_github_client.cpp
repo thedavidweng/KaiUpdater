@@ -160,6 +160,47 @@ void test_etag_and_rate_limit() {
     std::filesystem::remove(tmp);
 }
 
+void test_tag_release_notes_revalidate_after_cache_reload() {
+    using namespace kaiupdater;
+    MockHttpClient http;
+    GitHubClient github(http);
+    AppConfig config;
+    RepositoryEntry source;
+    source.repo = "owner/app";
+    source.pinned_tag = "nightly/2";
+    const auto path = std::filesystem::path("build-host") / "tag-release-notes-cache.json";
+    ReleaseCacheStore cache;
+    std::string error;
+
+    http.next_get.status_code = 200;
+    http.next_get.headers = {{"ETag", "\"notes-v1\""}};
+    http.next_get.body = R"({"tag_name":"nightly/2","prerelease":true,"body":"# Changes\n- Fixed playback"})";
+    const auto first = github.fetch_release(source, config, cache, 100);
+    assert(first.status == ReleaseFetchStatus::Ok && first.release->prerelease);
+    assert(http.requests.back().url == "https://api.github.com/repos/owner/app/releases/tags/nightly%2F2");
+    for (const auto& header : http.requests.back().headers) assert(header.name != "If-None-Match");
+    assert(cache.save(path, error));
+
+    ReleaseCacheStore reloaded;
+    assert(reloaded.load(path, error));
+    http.next_get = {};
+    http.next_get.status_code = 304;
+    const auto second = github.fetch_release(source, config, reloaded, 110);
+    assert(second.status == ReleaseFetchStatus::NotModifiedFromCache);
+    assert(second.release->body == "# Changes\n- Fixed playback");
+    bool conditional = false;
+    for (const auto& header : http.requests.back().headers) {
+        if (header.name == "If-None-Match" && header.value == "\"notes-v1\"") conditional = true;
+    }
+    assert(conditional);
+
+    http.next_get = {};
+    http.next_get.error = "offline";
+    const auto offline = github.fetch_release(source, config, reloaded, 120);
+    assert(offline.status == ReleaseFetchStatus::Error && offline.error == "offline");
+    std::filesystem::remove(path);
+}
+
 void test_auth_destination_and_prerelease() {
     MockHttpClient http;
     kaiupdater::GitHubClient gh(http);
@@ -215,6 +256,7 @@ void test_auth_destination_and_prerelease() {
 
 int main() {
     test_etag_and_rate_limit();
+    test_tag_release_notes_revalidate_after_cache_reload();
     test_auth_destination_and_prerelease();
     return 0;
 }

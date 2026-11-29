@@ -126,7 +126,7 @@ bool parse_release_obj(yyjson_val* obj, ReleaseMetadata& out, std::string& out_e
 }
 
 bool parse_release_payload(std::string_view json,
-                           bool allow_prerelease_list,
+                           const RepositoryEntry& entry,
                            ReleaseMetadata& out,
                            std::string& out_error) {
     yyjson_read_err err{};
@@ -138,11 +138,11 @@ bool parse_release_payload(std::string_view json,
 
     yyjson_val* root = yyjson_doc_get_root(doc);
     bool ok = false;
-    if (!allow_prerelease_list) {
+    if (!entry.prerelease || !entry.pinned_tag.empty()) {
         ok = parse_release_obj(root, out, out_error);
-        if (ok && (out.draft || out.prerelease)) {
+        if (ok && (out.draft || (entry.pinned_tag.empty() && out.prerelease))) {
             ok = false;
-            out_error = "Latest release endpoint returned draft or prerelease";
+            out_error = "Release endpoint returned a draft or a prerelease on the stable channel";
         }
     } else if (yyjson_is_arr(root)) {
         std::size_t idx = 0, max = 0;
@@ -490,9 +490,15 @@ ReleaseFetchResult GitHubClient::fetch_release(const RepositoryEntry& entry,
 
     ReleaseMetadata parsed;
     std::string parse_err;
-    if (!parse_release_payload(resp.body, entry.prerelease && entry.pinned_tag.empty(), parsed, parse_err)) {
+    if (!parse_release_payload(resp.body, entry, parsed, parse_err)) {
         result.status = ReleaseFetchStatus::Error;
         result.error = parse_err;
+        return result;
+    }
+
+    if (!entry.pinned_tag.empty() && parsed.tag_name != entry.pinned_tag) {
+        result.status = ReleaseFetchStatus::Error;
+        result.error = "GitHub returned a different release tag";
         return result;
     }
 
