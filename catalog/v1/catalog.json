@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-29T05:49:34Z",
+  "generated_at": "2026-11-29T06:34:32Z",
   "kaihen": {
     "canonical_repo_url": "https://github.com/ouncebrew/kaihen",
     "github_repo_id": 1456836355,
@@ -2185,6 +2185,38 @@
       "release_title": "Vita3K-nx2 v1.4.1 (Nintendo Switch 2)",
       "repo_slug": "davidkalil10/Vita3K-nx2",
       "title": "Vita3K"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/thedavidweng/wiliwili-plus/releases/download/v1.6.3/wiliwili-plus.nro",
+        "id": 807363373,
+        "name": "wiliwili-plus.nro",
+        "sha256": "4170ab02530cdf7bc9869d04bc6e7c403af91431c119525eb839fdc3dd9eb157",
+        "size": 42032383,
+        "updated_at": "2026-11-29T06:29:57Z",
+        "upstream_digest_verified": true
+      },
+      "author": "thedavidweng (NS2), xfangfang and contributors",
+      "canonical_repo_url": "https://github.com/thedavidweng/wiliwili-plus",
+      "channel": "stable",
+      "default_target_rel": "switch/wiliwili-plus/wiliwili-plus.nro",
+      "github_repo_id": 1469714884,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T06:34:32Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "1.6.3",
+      "normalized_author": "thedavidweng (ns2), xfangfang and contributors",
+      "normalized_title": "wiliwili-plus",
+      "oun0_version": 1,
+      "package_id": "wiliwili-plus",
+      "platform": "switch2",
+      "published_at": "2026-11-29T06:33:59Z",
+      "release_id": 462122010,
+      "release_tag": "v1.6.3",
+      "release_title": "wiliwili-plus v1.6.3",
+      "repo_slug": "thedavidweng/wiliwili-plus",
+      "title": "wiliwili-plus"
     }
   ],
   "schema_version": 1
