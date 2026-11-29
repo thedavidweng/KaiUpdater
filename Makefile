@@ -34,7 +34,7 @@ INCLUDES	:=	include src third_party/yyjson
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 
 .PHONY: all switch2 host-test host-test-sanitizers test docker-image docker-build audit release clean clean-host
-.PHONY: nro-inspect host-test-native
+.PHONY: nro-inspect host-test-native self-update-probe
 
 ifeq ($(strip $(DEVKITPRO)),)
 all: host-test
@@ -164,6 +164,20 @@ docker-build: docker-image
 audit:
 	./scripts/audit-artifacts.sh
 
+# Keep this fixture out of the release build and SD archive.
+self-update-probe:
+	$(MAKE) switch2 BUILD=build-self-update-probe-a TARGET=Probe \
+		APP_TITLE="KaiUpdater Self-Update Probe" APP_VERSION=0.0.1 \
+		SOURCES="$(filter-out src,$(SOURCES)) tools/self-update-probe" \
+		DIST_DIR=dist/self-update-probe/switch/KaiUpdaterProbe/switch
+	$(MAKE) switch2 BUILD=build-self-update-probe-b TARGET=Probe \
+		APP_TITLE="KaiUpdater Self-Update Probe" APP_VERSION=0.0.2 \
+		SOURCES="$(filter-out src,$(SOURCES)) tools/self-update-probe" \
+		DIST_DIR=dist/self-update-probe/switch/KaiUpdaterProbe \
+		DIST_NRO=dist/self-update-probe/switch/KaiUpdaterProbe/replacement.bin
+	cp dist/self-update-probe/switch/KaiUpdaterProbe/switch/Probe.nro dist/self-update-probe/switch/KaiUpdaterProbeRecovery.nro
+	cd dist/self-update-probe/switch/KaiUpdaterProbe && sha256sum replacement.bin > SHA256SUMS
+
 release:
 	./scripts/package-release.sh
 
@@ -182,7 +196,7 @@ clean-host:
 	@rm -rf $(HOST_BUILD)
 
 clean: clean-host
-	@rm -rf $(BUILD) dist
+	@rm -rf $(BUILD) build-self-update-probe-a build-self-update-probe-b dist
 
 else
 #---------------------------------------------------------------------------------
@@ -241,6 +255,8 @@ $(OUTPUT).elf: $(OFILES)
 zip_nro_extractor.o: libzip/lib/libzip.a
 
 yyjson.o: CFLAGS += -Wno-unused-const-variable
+
+probe_main.o: CXXFLAGS += -DKAIUPDATER_SELF_UPDATE_PROBE_VERSION='"$(APP_VERSION)"'
 
 $(OFILES_SRC): $(HFILES_TTF) catalog_json.h
 

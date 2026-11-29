@@ -108,7 +108,7 @@ Contract 1 now uses libzip for ZIP and ZIP64 validation and streams Store and De
 - **`v0.1.0` foundation:** Pinned `[ounce]` toolchain, portable core, `NRO0`/`OUN0`/`NACP` parser, GitHub Releases client, verified downloads, recoverable single-NRO transactions, Horizon-styled controller UI, and reproducible release packaging. Legacy `repos.json` still migrates.
 - **C1 (#13) through C10 (#20), plus C12 client work (#12, consolidating #7):** Catalog schema and registry, shared `nro-inspect`, reviewed publication tooling, embedded snapshot and freshness, five-level discovery, bindings, Add App, NACP ordering, Contract 1 ZIP, read-only kaiHEN diagnostics, and the controller surface (filters, source menu, Release Notes). Host and container evidence only.
 - **C11 (#9):** Managed-Resource ZIP, deferred Post-v1. Not in this binary.
-- **Self-update (#11):** Deferred Post-v1 pending physical hardware verification.
+- **Self-update (#11):** Production self-update remains deferred Post-v1. The opt-in [loader probe](device-acceptance.md#post-v1-self-update-loader-probe-11) gives testers a disposable target and a separate recovery launcher. Console results are pending.
 - **Console acceptance (#12):** The CI candidate, read-only FTP preflight, and initial G1 launch and inventory evidence are recorded in [`docs/device-acceptance.md`](device-acceptance.md). G1 tracks optional coverage. The v1.0.0 release requires tester-approved G2 transaction evidence.
 
 ## Release Artifacts

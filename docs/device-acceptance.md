@@ -81,3 +81,17 @@ Not implemented. These checks cannot pass until Contract 2 exists, and they stay
 |---:|---|---|---|
 | 1 | Install only reviewed resource mappings, preserve excluded user data and config, and reject protected paths and ownership conflicts. | `not tested` | Deferred Post-v1. No installer path in the current build. |
 | 2 | Verify ownership manifests, obsolete-file cleanup, cancellation, interrupted recovery, and persistence across restarts on disposable packages. | `not tested` | Deferred Post-v1. No installer path in the current build. |
+
+## Post-v1 Self-Update Loader Probe (#11)
+
+The probe uses the normal `TransactionInstaller` and the Switch 2 Framebuffer. It uses a local fixture as the download transport. The target and recovery metadata are under `sdmc:/switch/KaiUpdaterProbe/`. The normal updater and system files are outside the fixture.
+
+Run `make self-update-probe` inside the pinned Switch 2 build container. Copy the contents of `dist/self-update-probe/` to the SD card root. Before each case, start with a fresh copy of the fixture and record the SHA-256 of `switch/KaiUpdaterProbe/switch/Probe.nro` and `switch/KaiUpdaterProbe/replacement.bin`. Keep a copy of the original probe off the card until the cases finish.
+
+| Case | Console action and expected evidence | Status |
+|---|---|---|
+| Reject an invalid digest | Change the digest for `replacement.bin` in the fixture's `SHA256SUMS` to a different 64-digit value. In hbmenu open `KaiUpdaterProbe` → `switch` → `Probe.nro`, then press **A**. Verify SHA-256 rejection and read back the original target hash. | `not tested` |
+| Commit while running | Open the original probe and press **A**. Verify that the original code still responds after the transaction reports the replacement SHA-256. Exit with **+** and confirm return to hbmenu. Relaunch the same path and verify the replacement code's screen and the target hash. | `not tested` |
+| Recover a missing target | Open the original probe and press **X** to stop the real transaction at its simulated interruption after backup. Exit with **+**, then open `KaiUpdaterProbeRecovery.nro` from `sdmc:/switch/` and press **A**. Confirm the original hash was restored and the original code launches. Reopen the recovery launcher and verify that it reports no pending transaction. | `not tested` |
+
+Record the Switch 2 firmware, kaiHEN and ounce-hbloader revisions, SD filesystem, probe commit and hashes, and the loader's cleanup result for each case. The independent launcher exercises recovery when the probe's original path is absent. The fault injection stops the transaction at a controlled point. Power-loss durability and a production self-update path require separate evidence.
