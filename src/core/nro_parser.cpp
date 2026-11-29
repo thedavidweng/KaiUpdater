@@ -334,6 +334,18 @@ NroMetadata parse_nro_memory(std::span<const std::uint8_t> bytes) {
     return meta;
 }
 
+namespace {
+
+struct NroFileCloser {
+    void operator()(std::FILE* f) const noexcept {
+        if (f != nullptr) {
+            std::fclose(f);
+        }
+    }
+};
+
+} // namespace
+
 NroMetadata parse_nro_file(const std::filesystem::path& path) {
     NroMetadata meta;
     std::error_code ec;
@@ -344,8 +356,8 @@ NroMetadata parse_nro_file(const std::filesystem::path& path) {
     }
     meta.file_size = file_size;
 
-    const std::unique_ptr<std::FILE, decltype(&std::fclose)> fp(
-        std::fopen(path.string().c_str(), "rb"), std::fclose);
+    const std::unique_ptr<std::FILE, NroFileCloser> fp(
+        std::fopen(path.string().c_str(), "rb"));
     if (!fp) {
         set_error(meta, NroParseErrorCode::OpenFailed, "Unable to open NRO file");
         return meta;

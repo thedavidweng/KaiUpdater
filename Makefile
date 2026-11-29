@@ -62,16 +62,20 @@ $(HOST_CATALOG_HEADER): catalog/v1/catalog.json Makefile
 	rows = ",\n".join(", ".join(map(str, data[i:i+16])) for i in range(0, len(data), 16)); \
 	Path(sys.argv[2]).write_text(header + rows + "\n};\nstatic const std::size_t catalog_json_size = sizeof(catalog_json);\n")' $< $@
 
+HOST_JOBS ?= 4
+
 host-test-native: nro-inspect $(HOST_CATALOG_HEADER)
 	@mkdir -p $(HOST_BUILD)/objs
-	@pids=""; for src in $(CORE_SRCS); do \
+	@pids=""; jobs=0; for src in $(CORE_SRCS); do \
 		obj=$(HOST_BUILD)/objs/$$(basename $$src .cpp).o; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) -c $$src -o $$obj & pids="$$pids $$!"; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) -c $$src -o $$obj & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
+		if [ $$jobs -ge $(HOST_JOBS) ]; then for p in $$pids; do wait $$p || exit 1; done; pids=""; jobs=0; fi; \
 	done; for p in $$pids; do wait $$p || exit 1; done
-	@pids=""; for test_src in $(TEST_SRCS); do \
+	@pids=""; jobs=0; for test_src in $(TEST_SRCS); do \
 		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp); \
 		echo "[host-test] Building $$bin"; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs/*.o $(YYJSON_OBJ) -lz -pthread -o $$bin & pids="$$pids $$!"; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs/*.o $(YYJSON_OBJ) -lz -pthread -o $$bin & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
+		if [ $$jobs -ge $(HOST_JOBS) ]; then for p in $$pids; do wait $$p || exit 1; done; pids=""; jobs=0; fi; \
 	done; for p in $$pids; do wait $$p || exit 1; done
 	@for test_src in $(TEST_SRCS); do \
 		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp); \
@@ -83,14 +87,16 @@ host-test-native: nro-inspect $(HOST_CATALOG_HEADER)
 host-test-sanitizers: $(HOST_CATALOG_HEADER)
 	@mkdir -p $(HOST_BUILD)/objs_asan $(HOST_BUILD)/objs_tsan
 	$(HOST_CC) $(HOST_CFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wno-unused-const-variable -c third_party/yyjson/yyjson.c -o $(HOST_BUILD)/yyjson_asan.o
-	@pids=""; for src in $(CORE_SRCS); do \
+	@pids=""; jobs=0; for src in $(CORE_SRCS); do \
 		obj=$(HOST_BUILD)/objs_asan/$$(basename $$src .cpp).o; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) -c $$src -o $$obj & pids="$$pids $$!"; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) -c $$src -o $$obj & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
+		if [ $$jobs -ge $(HOST_JOBS) ]; then for p in $$pids; do wait $$p || exit 1; done; pids=""; jobs=0; fi; \
 	done; for p in $$pids; do wait $$p || exit 1; done
-	@pids=""; for test_src in $(TEST_SRCS); do \
+	@pids=""; jobs=0; for test_src in $(TEST_SRCS); do \
 		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp)_asan; \
 		echo "[asan+ubsan] Building $$bin"; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs_asan/*.o $(HOST_BUILD)/yyjson_asan.o -lz -pthread -o $$bin & pids="$$pids $$!"; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs_asan/*.o $(HOST_BUILD)/yyjson_asan.o -lz -pthread -o $$bin & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
+		if [ $$jobs -ge $(HOST_JOBS) ]; then for p in $$pids; do wait $$p || exit 1; done; pids=""; jobs=0; fi; \
 	done; for p in $$pids; do wait $$p || exit 1; done
 	@for test_src in $(TEST_SRCS); do \
 		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp)_asan; \
@@ -98,9 +104,10 @@ host-test-sanitizers: $(HOST_CATALOG_HEADER)
 		$$bin || exit 1; \
 	done
 	$(HOST_CC) $(HOST_CFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Wno-unused-const-variable -c third_party/yyjson/yyjson.c -o $(HOST_BUILD)/yyjson_tsan.o
-	@pids=""; for src in $(CORE_SRCS); do \
+	@pids=""; jobs=0; for src in $(CORE_SRCS); do \
 		obj=$(HOST_BUILD)/objs_tsan/$$(basename $$src .cpp).o; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) -c $$src -o $$obj & pids="$$pids $$!"; \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) -c $$src -o $$obj & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
+		if [ $$jobs -ge $(HOST_JOBS) ]; then for p in $$pids; do wait $$p || exit 1; done; pids=""; jobs=0; fi; \
 	done; for p in $$pids; do wait $$p || exit 1; done
 	@for test_src in tests/test_updater_shell.cpp tests/test_lifecycle.cpp; do \
 		if [ -f "$$test_src" ]; then \
