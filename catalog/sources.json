@@ -23,6 +23,14 @@
       "added_at": "2026-11-29T00:03:48Z"
     },
     {
+      "package_id": "bad-apple-switch",
+      "github_repo_id": 1151753019,
+      "repo_slug": "souldbminerr/bad-apple-switch",
+      "canonical_repo_url": "https://github.com/souldbminerr/bad-apple-switch",
+      "added_at": "2026-11-29T03:54:01Z",
+      "notes": "Reviewed maintainer edit on Track A PR: normalized package_id to bad-apple-switch."
+    },
+    {
       "package_id": "blacklist-tool",
       "repo_slug": "s8n/blacklist-tool",
       "github_repo_id": 1456094176,
@@ -273,6 +281,14 @@
       "github_repo_id": 1457261433,
       "canonical_repo_url": "https://github.com/wowilookgood/NXGallery",
       "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "ouncedonut",
+      "github_repo_id": 1457099965,
+      "repo_slug": "Rix565/ouncedonut",
+      "canonical_repo_url": "https://github.com/Rix565/ouncedonut",
+      "added_at": "2026-11-29T03:54:01Z",
+      "notes": "Reviewed maintainer edit on Track A PR: normalized package_id to ouncedonut."
     },
     {
       "package_id": "ouncemtp",
