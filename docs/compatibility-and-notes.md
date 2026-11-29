@@ -6,14 +6,15 @@ This document holds the verification status, architecture, update safety guarant
 
 | Layer | Status | Scope / Evidence |
 |---|---|---|
-| **Portable Core & UI State (`make host-test`, `make host-test-sanitizers`, `tests/verify_sha256.py`)** | **Verified on host (Linux & macOS)** | C++20 suites (`test_core_foundation`, `test_repo_state`, `test_github_client`, `test_installer`, `test_updater_shell`, `test_lifecycle`, `test_smoke`), ASan/UBSan/TSan runs, and Python `hashlib`/OpenSSL SHA-256 parity |
-| **Switch 2 Cross-Build (`make docker-build`)** | **Verified in container** | Pinned `devkita64:20260219` + `libounce 20261127-1`; `audit-artifacts.sh` verified `OUN0 (platform=2, ver=1)`, `NACP`, `.debug_info`/`.symtab`, zero Switch 1/`OunceVK` linkage, and TLS policy |
+| **Portable Core & UI State (`make host-test`, `make host-test-sanitizers`, catalog Python checks, `tests/verify_sha256.py`)** | **Verified on host (Linux & macOS)** | C++20 suites covering foundation, repository state, GitHub client, catalog client, discovery and bindings, installer, ZIP extraction, kaiHEN diagnostics, updater shell, lifecycle, and smoke; ASan/UBSan/TSan; Python catalog schema, discovery, and refresh checks; Python `hashlib`/OpenSSL SHA-256 parity |
+| **NRO inspection (`make nro-inspect`)** | **Verified on host** | Shared C++ parser CLI used by the catalog generator. Host inspection is not console execution. |
+| **Switch 2 Cross-Build (`make docker-build`)** | **Verified in container** | Pinned `devkita64:20260219` + `libounce 20261127-1`; `audit-artifacts.sh` verified `OUN0 (platform=2, ver=1)`, `NACP`, embedded catalog bytes, `.debug_info`/`.symtab`, zero Switch 1/`OunceVK` linkage, and TLS policy |
 | **Horizon-styled UI screenshots** | **Rendered on host** | README screenshots come from the real `FramebufferRenderer` and `UpdaterController` compiled on macOS with sample data and the bundled Noto Sans font; on-console appearance with `pl:u` shared fonts is part of `Gate G1` |
-| **Physical Switch 2 Hardware (`Gate G1 / G2`)** | **Not yet tested** | Tracked in Issue `#12` ([`docs/device-acceptance.md`](device-acceptance.md)); cross-compilation does **not** prove runtime compatibility |
+| **Physical Switch 2 Hardware (`Gate G1 / G2` / Post-v1)** | **Not yet tested** | Every row in [`docs/device-acceptance.md`](device-acceptance.md) stays `not tested`. Host tests, sanitizers, `nro-inspect`, Python checks, and Docker cross-compilation do **not** prove runtime compatibility. |
 
 ## Architecture
 
-The diagram describes the v0.1.0 foundation. C1-C12 specify the planned static CI catalog, local discovery, single shared NRO inspection CLI, and read-only kaiHEN diagnostics; see [catalog governance](catalog-governance.md).
+C1-C10 and C12 are in the client. C11 (Contract 2 Managed-Resource ZIP, `#9`) and self-update (`#11`) are not. Publication rules remain in [catalog governance](catalog-governance.md).
 
 ```
 +-------------------------------------------------------------------+
@@ -21,50 +22,72 @@ The diagram describes the v0.1.0 foundation. C1-C12 specify the planned static C
 |  - libounce linear Framebuffer + switch-freetype + pl:u fonts     |
 |  - Horizon System Settings layout (shared with KaiLocale)         |
 |  - switch-libjpeg-turbo (embedded NRO icon decode)                |
-|  - pad + touch + applet hooks (dock/undock, focus, exit lock)     |
+|  - pad + touch + applet + swkbd (Add App, bind / switch source)   |
 |  - switch-curl (Horizon ssl TLS verification) + socket + nifm     |
 +---------------------------------+---------------------------------+
                                   | Narrow abstract interfaces
                                   v (include/kaiupdater/platform_services.hpp)
 +-------------------------------------------------------------------+
 |  Portable C++20 Core (src/core/, include/kaiupdater/)             |
-|  - UpdaterController + UiLayout: input, view state, hit targets   |
-|  - AsyncWorker: non-blocking HTTP/FS on a worker thread           |
-|  - NroParser: NRO0 / MOD0 / OUN0 / ASET / NACP display_version    |
-|  - VersionResolver: SemVer + prefix/suffix norm + downgrade guard |
-|  - RepoConfig & AppState: yyjson repos.json / config.json / state |
-|  - GitHubClient: Releases API, ETag/Last-Modified cache, rate-    |
-|    limit budget, bounded streaming downloads, SHA256SUMS/digest   |
-|  - TransactionInstaller: staging, validation, backup, journal,    |
-|    commit, rollback, startup recovery, Protected Path guard       |
+|  - UpdaterController: filters, source menu, confirm, notes        |
+|  - AsyncWorker: catalog refresh, discovery, HTTP/FS on a worker   |
+|  - CatalogClient: embedded bin2s, SD cache, ETag, 72h Date        |
+|  - Discovery: sdmc:/switch/ scan, bindings, 5-level identification|
+|  - NroParser / nro-inspect: NRO0 / MOD0 / OUN0 / ASET / NACP      |
+|  - VersionResolver: NACP ordering, SemVer, dotted, calendar       |
+|  - GitHubClient: custom repos, Add App, on-demand Release Notes   |
+|  - TransactionInstaller + switch-zlib Contract 1 Single-NRO ZIP   |
+|  - kaiHEN diagnostics: HenStatus, SD fingerprint, system.json     |
 +-------------------------------------------------------------------+
 ```
 
 Key decisions are recorded in [`docs/adr/`](adr/):
 
 - [`ADR 0001`](adr/0001-renderer-and-ui-stack.md): `libounce` linear `Framebuffer` + `switch-freetype` + `libjpeg-turbo`
-- [`ADR 0002`](adr/0002-dependencies-networking-json-crypto.md): C++20, `switch-curl` (Horizon `ssl`), `yyjson`, portable SHA-256, deferred `libarchive`
-- [`ADR 0003`](adr/0003-version-inventory-and-state-model.md): `NACP` + state version resolution and ambiguity/downgrade policy
-- [`ADR 0004`](adr/0004-safe-transaction-and-self-update-policy.md): staging, transaction journal, Protected Paths, and the self-update boundary
+- [`ADR 0002`](adr/0002-dependencies-networking-json-crypto.md): C++20, `switch-curl` (Horizon `ssl`), `yyjson`, portable SHA-256, `switch-zlib` ZIP reader
+- [`ADR 0003`](adr/0003-version-inventory-and-state-model.md): catalog discovery, `canonical_target_rel`, NACP ordering, read-only kaiHEN diagnostics
+- [`ADR 0004`](adr/0004-safe-transaction-and-self-update-policy.md): staging, transaction journal, Protected Paths, Contract 1, and the self-update boundary
+
+## Implemented capabilities (C1-C10, C12)
+
+1. **Static catalog, no setup file.** `CatalogClient` loads the embedded `catalog/v1/catalog.json` (`bin2s`), then `sdmc:/config/kaiupdater/catalog_v1.json` when that cache validates, then replaces the cache only after a full schema and URL check of an HTTPS body from `https://thedavidweng.github.io/KaiUpdater/v1/catalog.json`. Redirects clear accumulated headers so `ETag` and `Date` come from the final response. HTTP 200 and 304 both set the Server Clock. Automatic batch updates require catalog `generated_at` and each package `last_verified_at` to be at most 72 hours behind that clock. If the clock or either timestamp is missing, batch updates stay off. Refresh is due about every six hours. Repeated failures do not stretch the window.
+2. **Five-level discovery.** The scan walks `sdmc:/switch/*.nro` and one directory deeper (`sdmc:/switch/<app>/*.nro`), and also keeps targets already present in bindings or custom repos. Hidden names, Protected Paths, and KaiUpdater's own NRO are skipped. Identification order is: persisted binding, unique exact NRO SHA-256, normalized NACP title and author (explicit confirmation required, and excluded from batch until confirmed), filename suggestion (never an automatic replace), then unidentified until Add App or a manual bind. Hash cache entries live in `local_hashes.json` and are recomputed before install.
+3. **Bindings and migration.** `bindings.json`, `custom_repos.json`, and `state.json` v2 are keyed by `canonical_target_rel`. Legacy `repos.json` is copied forward without deleting the original. Legacy `state.json` v1 is rewritten in place under the same key, keeping release, asset, path, and hash fields. Switching a fork stores the new source and keeps the previous custom definition and the original catalog identity for Restore Upstream Source.
+4. **Contract 1 Single-NRO ZIP.** A reviewed catalog ZIP is staged, hash-checked, and streamed with the already-linked `switch-zlib`. Exactly one declared `.nro` member is extracted; absolute paths, `..`, encryption, symlinks, collisions, and extra payload members are rejected. The extracted NRO then uses the same `TransactionInstaller` path as a raw `.nro`. Contract 2 is not implemented.
+5. **Console source UX.** `Minus` opens Add App (`swkbd`), Bind / Switch Source, Restore Upstream Source, custom Stable/Prerelease channel toggle, interactive Select Release Asset picker, Unbind / Remove Custom Source, on-demand ETag-cached View Release Notes, and read-only kaiHEN System Diagnostics. `X` refreshes the catalog and checks custom sources. `L` / `R` switch All, Updates, Up to date, and Unidentified. `Y` batch-updates only confirmed, verified, fresh updates. `A` is the primary action, including Reinstall Latest when the NACP version matches but the bytes do not.
+6. **Read-only kaiHEN.** `Switch2PlatformServices::query_kaihen_runtime()` queries `<kaihen.h>` (`kaihenGetRoSession`, `kaihenOpenHomebrewSession`, `henGetStatus`, `henGetPluginCount`, `henGetPluginName`) into a forward-compatible 16-byte `HenStatus` snapshot without closing the non-owned `ldr:ro` override or opening plugin/FS/SM mutation sessions. On SD, `inspect_kaihen_sd_diagnostics` compares files with catalog fingerprints (legacy flat `20261117.1` and `20261123+` `sdcard/` layouts), never hashes `bootstrap.bin`, treats `hbmenu.nro` as an optional independent fingerprint, and checks `sdmc:/kaihen/system.json` declared shared libraries against `sdmc:/kaihen/lib/`. Nothing in this path creates, replaces, or deletes `sdmc:/kaihen/`.
 
 ## Update Correctness & Safety Guarantees
 
 1. **Local version detection & record invalidation**:
    - Inspects `NRO0` -> `ASET` -> `NACP` `display_version` (`0x3060`) and `MOD0`/`OUN0` platform metadata (`Switch2` vs `Switch1`/unknown).
+   - Compares local NACP `display_version` with the CI-extracted remote NACP version for catalog packages. Tags are a best-effort hint for uncataloged custom repositories.
    - Cross-checks on-disk SHA-256 against `state.json`; if a file was modified externally, the stale `Installation Record` is invalidated and the `NACP` version takes precedence.
 2. **Explicit version & asset semantics**:
-   - Compares normalized SemVer (`v` prefix and known platform suffixes stripped only for ordering) plus release/asset ID and digest change detection (`AssetChanged`).
-   - Never silently picks among multiple matching assets (`AmbiguousAsset`), never ignores a missing configured `sha256_asset` (`MissingChecksumManifest`), never silently downgrades (`LocalNewer`), and excludes unverified assets from batch updates (`Y`). Batch updates also require `Fresh` or `ValidatedNotModified` release metadata; `StaleCache` and `StaleOnRateLimit` stay out of the unattended batch.
+   - One comparator covers strict SemVer including prereleases, numeric dotted versions (`1.9 < 1.10`), and valid eight-digit calendar versions with numeric suffixes. A leading `v` and known platform tokens are stripped only for ordering. Incompatible families are not compared and are not downgraded.
+   - Equal NACP versions with different SHA-256 are `Different build / replaced asset` and need an explicit Reinstall Latest.
+   - Never silently picks among multiple matching assets (`AmbiguousAsset`), never ignores a missing configured `sha256_asset` (`MissingChecksumManifest`), and never silently downgrades (`LocalNewer`). Batch updates also require `Fresh` or `ValidatedNotModified` release metadata and a fresh catalog package; `StaleCache`, `StaleOnRateLimit`, unconfirmed sources, and source switches stay out of the unattended batch.
 3. **Verified network & checksums**:
    - Enforces `CURLOPT_SSL_VERIFYPEER=1`, `CURLOPT_SSL_VERIFYHOST=2`, `CURLOPT_UNRESTRICTED_AUTH=0`, bounded request sizes, streaming downloads, cancellation, `ETag`/`If-None-Match`, and `Retry-After` / secondary rate-limit cooldowns.
-   - Verifies SHA-256 against the GitHub API `asset.digest` (`sha256:...`) and/or `sha256_asset` manifests (`SHA256SUMS`).
+   - Verifies SHA-256 against the catalog asset hash, the GitHub API `asset.digest` (`sha256:...`), and/or `sha256_asset` manifests (`SHA256SUMS`). A locally computed hash of a digest-less custom asset is labeled as a non-authenticated integrity check and is excluded from batch updates.
 4. **Recoverable write-ahead file transactions**:
-   - Checks SD free space -> downloads to `tmp/` -> verifies size, SHA-256, and Switch 2 `NRO0`/`MOD0`/`OUN0`/`ASET` -> revalidates the target hash -> writes `Prepared` journal -> backs up the existing `.nro` -> writes `Promoting` journal -> swaps the staged file (`fsdev_rename`-safe `.prev` preservation) -> writes `Promoted` journal -> commits `state.json` -> writes `Committed` journal -> removes backup and journal. Cleanup failure keeps the `Committed` journal.
+   - Checks SD free space -> downloads to `tmp/` -> verifies size, SHA-256, and Switch 2 `NRO0`/`MOD0`/`OUN0`/`ASET` (after Contract 1 extraction when the package is a ZIP) -> revalidates the target hash -> writes `Prepared` journal -> backs up the existing `.nro` -> writes `Promoting` journal -> swaps the staged file (`fsdev_rename`-safe `.prev` preservation) -> writes `Promoted` journal -> commits `state.json` -> writes `Committed` journal -> removes backup and journal. Cleanup failure keeps the `Committed` journal.
    - Startup recovery reconciles `journal.json` and `state.json` with their `.prev` and `.tmp` sidecars before deciding the store is clean. The commit point is the rename onto the primary name. Corrupt journals, unreadable `state.json`, and targets matching neither hash are preserved, and `recovery_required` blocks new writes and inventory invalidation. Process-crash recovery is distinct from hardware power-loss durability on FAT32/exFAT (`sdmc:`), which is not claimed without device evidence.
 5. **Non-modification boundaries**:
-   - Restricts `v0.1.0` single-NRO writes to normalized `sdmc:/switch/*.nro` paths (`UnauthorizedTarget`) and refuses writes to `sdmc:/kaihen/`, shared libraries, system partitions, `sdmc:/hbmenu.nro`, or the running `KaiUpdater.nro` (self-update is deferred post-v1 pending hardware validation).
+   - Single-NRO writes stay on normalized `sdmc:/switch/*.nro` paths (`UnauthorizedTarget`) and refuse `sdmc:/kaihen/`, shared libraries, system partitions, `sdmc:/hbmenu.nro`, and the running `KaiUpdater.nro`. Self-update is deferred Post-v1 (`#11`) until physical hardware verification.
+   - HTTPS and artifact hashes do not independently protect against compromise of the catalog publisher's repository or Pages site.
 
-Planned C6 uses the final HTTPS `Date` on 200 or 304 as the Server Clock and requires both catalog and package verification age to be at most 72 hours for automatic batch updates. Unavailable freshness disables automatic batch updates. HTTPS and artifact hashes do not independently protect against compromise of the catalog publisher's repository or Pages site. C9 permits only validated Single-NRO ZIP transactions; Managed-Resource ZIP is deferred post-v1. C10 plans read-only `libkaihen` protocol v7 and v13+ status and `sdmc:/kaihen/system.json` inspection.
+## Binary footprint
+
+Measured `KaiUpdater.nro` sizes inside `kaiupdater-toolchain:20261127` (`elf2nro`, same NACP and icon), from [`ADR 0002`](adr/0002-dependencies-networking-json-crypto.md):
+
+| Build | Size |
+|---|---|
+| Baseline `v0.1.0` NRO (bundled Noto Sans fallback fonts) | `4,088,623` bytes |
+| With embedded `v1/catalog.json` (`16,418` bytes) + Contract 1 `switch-zlib` extractor (`+16,384` bytes) | `4,121,391` bytes |
+| Full `C1-C10` + `C12` NRO (discovery, bindings, `swkbd`, diagnostics, custom-source UX) | `4,322,095` bytes (about 4.12 MiB) |
+
+`switch-libarchive` was measured at `+311,296` bytes and rejected. Contract 1 only needs Store and Deflate, which `switch-zlib` already links.
 
 ## Audited Platform & Filesystem Semantics
 
@@ -80,15 +103,11 @@ Planned C6 uses the final HTTPS `Date` on 200 or 304 as the Server Clock and req
 
 ## Milestones
 
-- **`v0.1.0`**: Pinned `[ounce]` toolchain, portable core, `NRO0`/`OUN0`/`NACP` parser, `repos.json`/`config.json`/`state.json`, GitHub Releases client with ETag and rate-limit awareness, verified downloads, recoverable single-NRO and batch updates, Horizon-styled controller UI, and reproducible release packaging.
-- **C1 (#13):** Architecture and ADR migration.
-- **C2 (#14), C3 (#15):** Catalog schema, registry and eligibility; shared NRO parser and host CLI.
-- **C4 (#16), C5 (#17), C6 (#18):** Reviewed source discovery, incremental catalog publication, embedded snapshot and freshness.
-- **C7 (#10), C8 (#19):** Local discovery, bindings and Add App; extended version ordering and explicit reinstall.
-- **C9 (#8), C10 (#20):** Single-NRO ZIP and binary-size audit; read-only kaiHEN diagnostics.
-- **C11 (#9):** Managed-Resource ZIP, deferred post-v1.
-- **C12 (#12, consolidating #7):** Custom source UX, Release Notes, polish, and physical Gates G1/G2.
-- **Self-update (#11):** Deferred post-v1 pending physical hardware verification.
+- **`v0.1.0` foundation:** Pinned `[ounce]` toolchain, portable core, `NRO0`/`OUN0`/`NACP` parser, GitHub Releases client, verified downloads, recoverable single-NRO transactions, Horizon-styled controller UI, and reproducible release packaging. Legacy `repos.json` still migrates.
+- **C1 (#13) through C10 (#20), plus C12 client work (#12, consolidating #7):** Catalog schema and registry, shared `nro-inspect`, reviewed publication tooling, embedded snapshot and freshness, five-level discovery, bindings, Add App, NACP ordering, Contract 1 ZIP, read-only kaiHEN diagnostics, and the controller surface (filters, source menu, Release Notes). Host and container evidence only.
+- **C11 (#9):** Managed-Resource ZIP, deferred Post-v1. Not in this binary.
+- **Self-update (#11):** Deferred Post-v1 pending physical hardware verification.
+- **Gates G1 and G2:** Specified in [`docs/device-acceptance.md`](device-acceptance.md). Not run. Status is `not tested` for every row.
 
 ## Release Artifacts
 

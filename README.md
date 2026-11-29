@@ -4,11 +4,11 @@
 
 # KaiUpdater
 
-KaiUpdater is a native homebrew update manager for Switch 2 consoles running kaiHEN. The v0.1.0 foundation reads apps from a JSON file, checks GitHub Releases, and installs `.nro` updates from a controller-first screen styled after Horizon System Settings. Its NRO/NACP parser, GitHub client, recoverable transaction installer, and UI are built and host-tested.
+KaiUpdater is a native homebrew update manager for Switch 2 consoles running kaiHEN. On first launch it finds `.nro` files already installed under `sdmc:/switch/` and matches them to a reviewed static catalog, with no JSON to write by hand. The catalog at `https://thedavidweng.github.io/KaiUpdater/v1/catalog.json` refreshes over HTTPS; an embedded copy of `catalog/v1/catalog.json` is the offline baseline when the network or the cache is unavailable.
 
-The C1-C12 roadmap evolves it into a zero-setup catalog-first homebrew update manager and NRO installer. Planned work includes an embedded and refreshed static catalog, five-level local discovery, fork-safe source confirmation, Add App, Single-NRO ZIP support, and read-only kaiHEN diagnostics. See [catalog governance](docs/catalog-governance.md) for the specification.
+You can add an uncataloged GitHub app on the console with `swkbd`, confirm or switch a fork before the first install, and restore the upstream source later. Downloads are SHA-256 checked and applied through a recoverable file transaction. Catalog Single-NRO ZIPs (Contract 1) are extracted to the one declared `.nro` and then take the same path. kaiHEN runtime status, the SD release fingerprint, and `system.json` are read only; KaiUpdater never writes kaiHEN, `hbmenu`, plugins, or system files, and it does not update itself.
 
-The project is still experimental. The core logic is covered by host tests and the Switch 2 NRO builds in a pinned container, but it has **not been tested on physical Switch 2 hardware yet** (see [`docs/device-acceptance.md`](docs/device-acceptance.md)). KaiUpdater only writes the `.nro` files you configure, never touches kaiHEN, `hbmenu`, or system files, and does not update itself.
+The project is still experimental. Host C++ and Python suites, ASan/UBSan/TSan, `nro-inspect`, and the reproducible Docker Switch 2 `libounce` build plus artifact audit pass. Physical Switch 2 console acceptance is pending ([`docs/device-acceptance.md`](docs/device-acceptance.md)). Contract 2 Managed-Resource ZIP (`#9`) and self-update (`#11`) are deferred Post-v1.
 
 ## Screenshots
 
@@ -21,62 +21,56 @@ Screenshots are rendered on a Mac by the app's own Framebuffer renderer and cont
 ## Features
 
 - **Single `hbmenu` entry:** Installs as one standalone Switch 2 NRO (`switch/KaiUpdater/KaiUpdater.nro`).
-- **Current GitHub Releases configuration:** Each app is a `repo`, an `asset` name or glob, and a `target` path. The catalog is planned.
+- **Zero-setup catalog:** Discovers local homebrew and checks the reviewed catalog before any custom source. Direct GitHub API calls are reserved for custom repositories, Add App, and Release Notes you open.
 - **Local version detection:** Reads the installed version from each `.nro`'s `NACP` and checks Switch 2 `OUN0` metadata. Files changed outside KaiUpdater are detected by SHA-256 and re-read.
-- **Verified downloads:** TLS certificate verification is always on. Assets are checked against GitHub's SHA-256 `digest` and an optional `SHA256SUMS` manifest before install.
+- **Fork-safe sources:** Ambiguous catalog matches stay out of batch updates until you confirm the repository, channel, and target. Bindings stay with the installed path when you switch forks.
+- **Verified downloads:** TLS certificate verification is always on. Assets are checked against GitHub's SHA-256 `digest`, catalog SHA-256, and an optional `SHA256SUMS` manifest before install.
 - **Recoverable installs:** Downloads are staged, validated, backed up, and swapped under a write-ahead journal. An interrupted install is rolled back on the next launch.
-- **Careful batch updates:** `Y` only updates verified apps with a newer release. Downgrades, unknown versions, ambiguous assets, and unverified assets always need individual confirmation.
-- **Rate-limit aware:** Conditional requests (`ETag`) keep re-checks cheap, and the sidebar shows the remaining GitHub API quota.
+- **Careful batch updates:** `Y` only updates verified apps with a newer release whose catalog and package metadata are inside the 72-hour freshness window. Downgrades, unknown versions, ambiguous assets, unconfirmed sources, and unverified assets always need individual confirmation.
+- **Rate-limit aware:** Conditional requests (`ETag`) keep catalog and release re-checks cheap, and the sidebar shows the remaining GitHub API quota.
 
 ## Requirements
 
 - Nintendo Switch 2 with kaiHEN (hardware validation pending)
-- An internet connection
+- An internet connection for catalog refresh and downloads; the embedded catalog still works offline
 
 ## Installation
 
-No release has been published yet. Until `v0.1.0` is released, build the NRO yourself (see [Building](#building)).
+No release has been published yet. Build the NRO yourself (see [Building](#building)).
 
 1. Run `make docker-build`, then copy `dist/sd/switch/KaiUpdater/KaiUpdater.nro` to `sdmc:/switch/KaiUpdater/KaiUpdater.nro` on your SD card.
-2. Create `sdmc:/config/kaiupdater/repos.json` listing the apps to manage (example below).
-3. Start kaiHEN, open `hbmenu`, and launch KaiUpdater.
+2. Start kaiHEN, open `hbmenu`, and launch KaiUpdater. It creates `sdmc:/config/kaiupdater/` as it needs files. You do not write those files yourself.
+3. If an older `sdmc:/config/kaiupdater/repos.json` is present, the first launch copies every entry into `custom_repos.json` and `bindings.json` and leaves `repos.json` in place. `config.json` remains optional.
 
 To uninstall, delete `sdmc:/switch/KaiUpdater/` and `sdmc:/config/kaiupdater/` from your SD card. Apps installed through KaiUpdater stay where they are.
 
-## Configuration
+## SD card layout
 
-```json
-{
-  "apps": [
-    {
-      "name": "KaiLocale",
-      "repo": "thedavidweng/kailocale",
-      "asset": "KaiLocale.nro",
-      "target": "sdmc:/switch/KaiLocale/KaiLocale.nro",
-      "sha256_asset": "SHA256SUMS"
-    }
-  ]
-}
-```
+| Path | Role |
+|---|---|
+| `sdmc:/switch/KaiUpdater/KaiUpdater.nro` | The app `hbmenu` launches. |
+| `sdmc:/config/kaiupdater/` | Bindings, custom sources, install state, catalog cache, and transaction files. Created automatically. |
 
-`target` must be a `.nro` under `sdmc:/switch/`. An optional `sdmc:/config/kaiupdater/config.json` can hold a `github_token` to raise the API quota from 60 to 5,000 requests per hour. See [`docs/configuration.md`](docs/configuration.md) for every field and the files KaiUpdater keeps on the SD card.
+`repos.json` is optional legacy input. See [`docs/configuration.md`](docs/configuration.md) for each managed file, `config.json`, and what `Minus` can change on the console.
 
-## Controls & Behavior
+## Controls
 
 | Input | Action |
 |---|---|
-| **D-pad / Left Stick Up & Down** | Move focus / scroll release notes |
-| **A** | Update, install, or show details for the focused app |
-| **X** | Check all apps for updates |
-| **Y** | Update all verified apps with a newer release |
-| **L / R** | Show release notes |
-| **B** | Cancel the current check or download / close a dialog |
+| **D-pad / Left Stick Up & Down** | Move focus, scroll a dialog, or browse ambiguous sources |
+| **A** | Confirm the focused app: Update, Install, Confirm Source, Reinstall Latest, or open Release Notes when it is already current |
+| **B** | Back / cancel a check, download, or dialog |
+| **X** | Refresh the catalog and check custom sources |
+| **Y** | Batch-update verified apps with a fresh newer release |
+| **L / R** | Switch filter tabs: All, Updates, Up to date, Unidentified |
+| **Minus (`-`)** | Manage Sources & Diagnostics: Add App from GitHub URL, Bind / Switch Source, Restore Upstream Source, Switch Channel, Select Release Asset, Unbind / Remove Custom Source, View Release Notes, kaiHEN System Diagnostics (Read-Only) |
 | **Plus (`+`)** | Exit to `hbmenu` |
-| **Touch** *(Handheld)* | Tap to focus, tap again to open; tap dialog buttons |
+| **Touch** *(Handheld)* | Tap a row or filter tab; tap again to open; tap dialog buttons |
 
-- **Confirmation first:** Every install opens a dialog with the target path, release, asset, and verification method. Overwriting a newer or unknown local version defaults to **Cancel**.
+- **Confirmation first:** Every install opens a dialog with the source, target path, release, asset, and verification method. Overwriting a newer or unknown local version, replacing a switched source, and reinstalling the same NACP version default to **Cancel**.
 - **Protected paths:** Writes to `sdmc:/kaihen/`, `sdmc:/hbmenu.nro`, the running `KaiUpdater.nro`, and anything outside `sdmc:/switch/*.nro` are refused.
 - **Recovery lock:** If an earlier install was interrupted and cannot be resolved automatically, new installs stay blocked until the files under `sdmc:/config/kaiupdater/tmp/` are inspected.
+- **Read-only kaiHEN:** Runtime status (`HenStatus` from `libkaihen`), the catalog SD fingerprint, and `sdmc:/kaihen/system.json` are inspection only. They are not a menu that writes those paths.
 - **Risk notice:** Experimental homebrew carries platform and account risks with no claims of undetectability or ban safety.
 
 ## Building
@@ -85,6 +79,7 @@ Host tests run without Docker, and the Switch 2 NRO builds reproducibly via the 
 
 ```sh
 make host-test             # Deterministic host unit tests
+make nro-inspect           # Host NRO inspection CLI
 make host-test-sanitizers  # ASan/UBSan + ThreadSanitizer runs
 make docker-build          # Switch 2 Release NRO + artifact audit
 make release               # Package dist/release/ assets and SHA256SUMS

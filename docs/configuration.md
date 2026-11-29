@@ -1,6 +1,8 @@
 # KaiUpdater Configuration Reference
 
-This document lists every `repos.json` field and the files KaiUpdater keeps on the SD card, as referenced from [`README.md`](../README.md).
+KaiUpdater does not need a hand-written JSON file. Launch it from `hbmenu` and it discovers `.nro` files under `sdmc:/switch/`, matches them to the embedded or refreshed catalog, and creates `sdmc:/config/kaiupdater/` as it records bindings and installs. This page lists those files, the optional `config.json` and legacy `repos.json`, and what **Minus** can change on the console.
+
+Field names match the files the app writes. See [`README.md`](../README.md) for install steps and controls.
 
 ## On-Disk Layout
 
@@ -8,14 +10,21 @@ All KaiUpdater files on the console live under `sdmc:/config/kaiupdater/`:
 
 | File | Purpose |
 |---|---|
-| `repos.json` | The apps to manage. KaiUpdater only reads this file. |
-| `config.json` | Optional settings, such as `github_token` to raise the API quota from 60 to 5,000 requests per hour. |
-| `state.json` | `Installation Record` store (`release_id`, `release_tag`, `asset_id`, `installed_paths`, `installed_sha256`). A crashed replace may leave `state.json.prev` and `state.json.tmp`; startup restores `.prev` and does not treat a missing primary as an empty store. |
-| `cache.json` | Conditional request cache (`ETag`, `Last-Modified`, cached release summary, rate-limit reset). Reconstructable; not an installation record. |
+| `bindings.json` | Source Bindings, keyed by `canonical_target_rel`. Each row records `source_kind` (`catalog_package` or `custom_repo`), `package_id`, `github_repo_id`, `repo_slug`, confirmation, the hash confirmed locally, and the original catalog identity used by Restore Upstream Source. |
+| `custom_repos.json` | Custom repository definitions, kept per target and `owner/repo` so a previous fork remains defined after the active binding changes. Holds `name`, `asset`, `type` (`nro` or `zip`), `prerelease`, optional `pinned_tag`, and optional `sha256_asset`. |
+| `state.json` | `Installation Record` store with `schema_version = 2`, keyed by `canonical_target_rel`. Records `repo`, `package_id`, `github_repo_id`, `release_id`, `release_tag`, `asset_id`, `asset_name`, `nacp_version`, `installed_paths`, `installed_sha256`, and `installed_at`. A crashed replace may leave `state.json.prev` and `state.json.tmp`; startup restores `.prev` and does not treat a missing primary as an empty store. |
+| `catalog_v1.json` | Cached official catalog document. Replaced only after the downloaded body validates. Missing or invalid cache falls through to the embedded snapshot. |
+| `catalog_meta.json` | Catalog conditional-request metadata (`ETag`) and the HTTPS `Date` clock sample used for the 72-hour freshness window. Reconstructable; not an installation record. |
+| `cache.json` | GitHub Releases conditional cache (`ETag`, `Last-Modified`, cached release summary, rate-limit reset) for custom sources and on-demand Release Notes. |
+| `local_hashes.json` | Discovery hash cache keyed by path, size, and mtime. A target is hashed again before installation. |
+| `config.json` | Optional. `github_token` and request timeouts. Not required for catalog or public releases. |
+| `repos.json` | Optional legacy `v0.1.0` app list. Read only. The first launch copies entries that do not already have a binding into `custom_repos.json` and `bindings.json`, then leaves this file unchanged so the migration can be retried. |
 | `journal.json` | Active `Transaction Journal` (`schema_version = 2`) used for crash recovery on startup. `journal.json.prev` and `journal.json.tmp` are recovery sidecars, not a second journal. |
 | `tmp/` | `Staging Area` and transient backups (`tx_<tx_id>_stage.part`, `tx_<tx_id>_backup.bak`). |
 
-## `repos.json` Schema (`v0.1.0`)
+`canonical_target_rel` is the SD-relative path with no `sdmc:` prefix, for example `switch/KaiLocale/KaiLocale.nro`. Bindings, custom repositories, the catalog cache, the HTTP cache, and installation state stay in separate files so changing a fork does not drop the install record.
+
+## Legacy `repos.json` (`v0.1.0`)
 
 ```json
 {
@@ -26,12 +35,6 @@ All KaiUpdater files on the console live under `sdmc:/config/kaiupdater/`:
       "asset": "KaiLocale.nro",
       "target": "sdmc:/switch/KaiLocale/KaiLocale.nro",
       "sha256_asset": "SHA256SUMS"
-    },
-    {
-      "name": "Warthog",
-      "repo": "thedavidweng/warthog-switch2",
-      "asset": "*.nro",
-      "target": "sdmc:/switch/warthog/warthog.nro"
     }
   ]
 }
@@ -39,15 +42,17 @@ All KaiUpdater files on the console live under `sdmc:/config/kaiupdater/`:
 
 | Field | Required | Description |
 |---|---|---|
-| `name` | Yes | Display name shown in the app list. |
+| `name` | Yes | Display name. Discovery uses the NACP title when the file is installed. |
 | `repo` | Yes | GitHub repository in `owner/repo` format. |
 | `asset` | Yes | Exact asset filename or glob (`*`, `?`), matched case-sensitively against release assets. |
-| `type` | No | `nro` (default in `v0.1.0`) or `zip` (planned in C9). |
-| `target` | When `type=nro` | Destination `.nro` path under `sdmc:/switch/`. |
-| `extract_to` | Legacy ZIP configuration | Not supported for installation in v0.1.0; C9 uses the reviewed Single-NRO ZIP contract. |
-| `version_nro` | Legacy ZIP configuration | Not supported for installation in v0.1.0. |
-| `prerelease` | No | `true` to consider non-draft prereleases via `/releases`; default `false` (`/releases/latest`). |
+| `type` | No | `nro` (default) or `zip`. A custom `zip` entry is not installed unless it is a reviewed catalog Single-NRO ZIP (Contract 1). |
+| `target` | When `type=nro` | Destination `.nro` path under `sdmc:/switch/`. Migration stores the normalized `canonical_target_rel`. |
+| `extract_to` | Legacy ZIP configuration | Not an install destination. Contract 1 uses the catalog's declared NRO member. |
+| `version_nro` | Legacy ZIP configuration | Not used. Contract 1 reads the extracted NRO's NACP. |
+| `prerelease` | No | `true` to consider non-draft prereleases via `/releases`; default `false` (`/releases/latest`). Catalog packages use the reviewed channel instead. |
 | `sha256_asset` | No | Checksum manifest asset name (for example `SHA256SUMS`), used alongside GitHub's asset `digest`. If set but missing from a release, the update is refused. |
+
+A legacy `state.json` with `schema_version = 1`, or v2 rows still keyed by `"<repo>\|<canonical_target>"`, is loaded losslessly and rewritten under `canonical_target_rel`. Repository and package identities stay mutable attributes of that key.
 
 ## `config.json`
 
@@ -58,22 +63,41 @@ All KaiUpdater files on the console live under `sdmc:/config/kaiupdater/`:
 }
 ```
 
-The token is only sent to `https://api.github.com/`. Use a fine-grained token with no extra permissions; public release data needs none.
+The token is only sent to `https://api.github.com/`. Use a fine-grained token with no extra permissions; public release data needs none. Catalog refresh uses the fixed GitHub Pages origin and does not send the token.
 
-## Status Labels
+## Managing sources on the console
+
+**Minus** opens Manage Sources. The items depend on the focused app:
+
+| Item | When it appears | What it does |
+|---|---|---|
+| Add App from GitHub URL | Always | Opens `swkbd`. Enter `owner/repo` or a GitHub release URL to add a cataloged or custom app under `sdmc:/switch/<name>/`. |
+| Bind / Switch Source for Selected App | The target is not protected or unauthorized | Opens `swkbd` with the current repository filled in. The previous custom definition is kept. The next install asks you to confirm replacement. |
+| Restore Upstream Source | The binding still remembers a different original catalog package | Points the binding back at that package. No files are written under `sdmc:/kaihen/` or outside the app target. |
+| Switch Channel: Stable -> Prerelease / Prerelease -> Stable | Selected app uses a custom repository | Toggles `prerelease` in `custom_repos.json` (clearing any pinned tag when switching channels) and re-checks the repository. |
+| Unbind / Remove Custom Source | Selected app has a persisted binding or custom source | Removes the binding and custom source record without deleting the installed `.nro` on the SD card, then re-runs local identification. |
+| Select Release Asset | Custom release exposes multiple eligible `.nro` or Single-NRO ZIP assets | Opens an interactive picker so you can persist the exact asset filename in `custom_repos.json`. |
+| View Release Notes | The focused app has release metadata | Fetches release notes on demand with `ETag` / `If-None-Match` caching. Offline failures degrade inside the dialog without changing update status. |
+| kaiHEN System Diagnostics (Read-Only) | Always | Displays live `libkaihen` `HenStatus` and published IPC plugins, SD release fingerprint match, `hbmenu.nro` status, and `sdmc:/kaihen/system.json` shared-library verification. |
+
+Ambiguous catalog matches open Confirm Source from **A** instead. Up and Down browse every candidate URL and channel before the binding is saved. Unconfirmed, stale, and local-hash-only custom packages stay out of **Y** batch updates.
+
+## Status labels
+
+The list still uses the installer's status, with a catalog-specific line in the detail dialog:
 
 | Label | Meaning |
 |---|---|
-| **Up To Date** | The installed version matches the latest release. |
-| **Update Available** | A newer release exists. Eligible for `Y` batch updates when verified. |
-| **Not Installed** | The `target` file does not exist yet. |
-| **Asset Changed** | Same release tag, but the asset ID or digest changed. Reinstall manually. |
+| **Up To Date** | The installed NACP version matches the catalog or release. **A** opens Release Notes. |
+| **Update Available** | A newer release exists. Eligible for **Y** when the source is confirmed, the asset is verified, and catalog plus package metadata are inside 72 hours of the HTTPS `Date`. |
+| **Not Installed** | The target file does not exist yet. Installed separately, not by **Y**. |
+| **Asset Changed** | Same NACP version, different bytes. **A** offers Reinstall Latest and defaults to Cancel. |
 | **Local Newer** / **Unknown Version** | The installed file is newer than, or cannot be compared with, the release. Overwriting needs confirmation. |
-| **Ambiguous Asset** | More than one release asset matches `asset`. Use a more specific name. |
+| **Source confirmation required** | More than one catalog package matches. Confirm before any install. Excluded from **Y**. |
+| **Ambiguous Asset** | More than one release asset matches. Use a more specific name or a release tag with one NRO. |
+| **Unsupported package/asset** | Custom ZIP without Contract 1 metadata, ineligible repository, or a non-NRO destination. |
 | **Missing Checksum** | `sha256_asset` is configured but the release does not include it. |
 | **Blocked Target** | `target` is a protected path or outside `sdmc:/switch/*.nro`. |
-| **Rate Limited** / **Check Error** | GitHub refused or failed the request. Cached data is shown when available. |
+| **Stale metadata** / **Rate Limited** / **Check Error** | Freshness could not be established, or GitHub refused or failed the request. Cached data is shown when available. Batch update stays off. |
 
-## Planned catalog storage and migration (C6-C8)
-
-The target design separates user Source Bindings, custom repository definitions, cached catalog snapshot, HTTP conditional cache, and `state.json` installation records. Exact new filenames are to be defined during implementation. The normalized SD-relative `canonical_target_rel` replaces the legacy `"<repo>|<canonical_target>"` key; loading legacy `repos.json` and `state.json` must migrate all information losslessly. Repository and package identities remain mutable attributes so changing forks does not orphan an installation. See [catalog governance](catalog-governance.md).
+See [catalog governance](catalog-governance.md) for publication rules. The client behavior above is what the current build does; publication automation is specified separately.
