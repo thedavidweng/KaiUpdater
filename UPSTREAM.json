@@ -39,8 +39,8 @@
       "sig_sha256": "f2c747ac2593990278b27be43bfd31693b19b25cbbc2dcafa52df595dfc0cd3e",
       "license": ["ISC"],
       "installed": true,
-      "linked": false,
-      "notes": "Installed for SDK parity, not linked; C10 plans read-only runtime status linkage."
+      "linked": true,
+      "notes": "Read-only client headers (<kaihen.h> / kaihen/protocol.h) used for live runtime diagnostics; KaiUpdater never mutates kaiHEN."
     },
     "ouncevk": {
       "repo": "ounce",
@@ -95,7 +95,7 @@
       "version": "3.7.2-7",
       "license": ["BSD-2-Clause"],
       "linked": false,
-      "notes": "Pre-installed, not linked; C9 will evaluate secure single-NRO ZIP support and static-link size."
+      "notes": "Evaluated in C9 (+311,296B static-link overhead); rejected in favor of 16 KiB streaming Store/Deflate reader over switch-zlib."
     }
   },
   "vendored_libraries": {
