@@ -21,8 +21,8 @@ recovery checks, and keep the backups until recovery and persistence are verifie
 
 | Field | Value |
 |---|---|
-| **Hardware-tested commit** | `bc043904ffba54ad800217d5424c19ab38af0aa5` (partial G1) |
-| **Hardware-tested `KaiUpdater.nro` SHA-256** | `b8620216181a28423c9cd0efd09839620fca0cf4859dd0c352a116d2526f331e` |
+| **Latest hardware-tested commit** | `a81709ae91315f2b08cf38c4a1260f3a2cce7b7d` (G2.7 ZIP update) |
+| **Latest hardware-tested `KaiUpdater.nro` SHA-256** | `9127ae260280335b96a25614ea967f342fbb3f2c80098cf5286fbcc1ba736b40` |
 | **Firmware / `kaiHEN` version** | `not tested` |
 | **`[ounce]` SDK pins** | `libounce 20261127-1`, `libkaihen 20261127.1-1` |
 
@@ -38,7 +38,8 @@ recovery checks, and keep the backups until recovery and persistence are verifie
 - The tester authorized G2 after CI. The candidate and disposable KaiDump 1.0.5, Akira 1.0.4, and blacklist-tool 1.0.0 binaries were transferred to the SD card and their hashes verified on readback. The test copies are under `switch/KaiUpdater-G2/`. The original fixture downloads and the pre-test bindings are held temporarily off-card for this session.
 - The tester confirmed the catalog sources and tried updating the KaiDump and Akira fixtures on CI commit `2c67a710456fac67013fe508f0972e07d77cfde0`. Both displayed `Stale metadata`, then failed with `SSL peer certificate or SSH remote key was not OK`. FTP readback matched both pre-test NRO hashes. The console clock had dated new SD writes 2026-01-02, before the observed GitHub certificates became valid.
 - The tester corrected the console clock and retried on the same CI NRO. KaiDump updated to 1.1.1. FTP readback and the schema-v2 install record both matched SHA-256 `262a9d38cf2ac8ffc7e4ac79058685c9875fc46223d3a87e31ca4fba832036b0`. Akira reached ZIP parsing and failed with `Invalid ZIP archive: Internal error`. Its original 1.0.4 SHA-256 was unchanged. The official 1.0.5 ZIP and extracted member matched the catalog hashes with the host extractor. The SD staging directory was empty after the tests.
-- The same Akira error recurred on [CI run 46236979462](https://github.com/thedavidweng/KaiUpdater/actions/runs/46236979462), merge commit `113d0a3a33c339d1b5c15ec8e971d60d8137a238`, NRO SHA-256 `bdeae27c48800cf18b89e3919dcc269cc68a80242dde821b0d2f2dac87b7a2db`. FTP confirmed the original Akira hash and empty staging again. On the diagnostic candidate, retrieve `sdmc:/config/kaiupdater/last-install-error.log` after reproducing.
+- The same Akira error recurred on [CI run 46236979462](https://github.com/thedavidweng/KaiUpdater/actions/runs/46236979462), merge commit `113d0a3a33c339d1b5c15ec8e971d60d8137a238`, NRO SHA-256 `bdeae27c48800cf18b89e3919dcc269cc68a80242dde821b0d2f2dac87b7a2db`. FTP confirmed the original Akira hash and empty staging again. [Diagnostic CI run 46244207023](https://github.com/thedavidweng/KaiUpdater/actions/runs/46244207023) reproduced the failure and recorded `ZIP archive open: Internal error [libzip 1.12.1, code 20, detail 0]` with the expected download hash. libzip needed secure entropy to open the archive, and Horizon lacks `/dev/urandom`.
+- [CI run 46253637514](https://github.com/thedavidweng/KaiUpdater/actions/runs/46253637514) built the libounce `randomGet` repair from merge commit `a81709ae91315f2b08cf38c4a1260f3a2cce7b7d`. On 2026-11-29 the tester reported a successful console update of the disposable Akira 1.0.4 copy to 1.0.5. FTP readback of both the KaiUpdater NRO and `switch/KaiUpdater-G2/akira.nro` matched their expected hashes. The schema-v2 install record reports NACP `1.0.5`, tag `v1.0.5`, asset `akira-ounce-1.0.5.zip`, and installed SHA-256 `3f7f27ffc6e86bda0fb11e8579710f1bbf016e8198681904d832794778a7625c`, matching the catalog member. Staging was empty and no transaction journal or sidecars remained. The retained error log predates the successful install.
 
 ---
 
@@ -72,7 +73,8 @@ recovery checks, and keep the backups until recovery and persistence are verifie
 | 4 | Modifying or replacing a bound `.nro` externally (`X` refresh forces full SHA-256 re-verification even if size/mtime collide) invalidates `state.json`, re-reads `NACP`, and sets `reconfirmation_required` unless the new hash matches a verified artifact of the bound repository. | `not tested` | |
 | 5 | Interrupted transaction recovery (`journal.json`, including `.prev` / `.tmp`) restores backup idempotently on next launch, preserves corrupt journals and conflicting targets, and blocks new writes while unresolved. | `not tested` | Host subprocess tests cover process crash only. |
 | 6 | Protected paths (`kaihen/`, `hbmenu.nro`, `KaiUpdater.nro`) and destinations outside `sdmc:/switch/*.nro` are rejected without modification. | `not tested` | |
-| 7 | Update a disposable app from a validated Single-NRO ZIP (Contract 1) and install another through Add App. | `fail` | After clock correction, Akira 1.0.4 → 1.0.5 reached ZIP parsing and failed with `Invalid ZIP archive: Internal error`. Original SHA-256 unchanged. Add App pending. |
+| 7a | Update a disposable app from a validated Single-NRO ZIP (Contract 1). | `pass` | Akira 1.0.4 → 1.0.5 on the libounce entropy repair. The installed NRO and state record matched the catalog member hash. |
+| 7b | Install another disposable app through Add App. | `not tested` | |
 | 8 | Explicitly use Reinstall Latest for a different build with the same NACP version. | `not tested` | |
 | 9 | Reject bad checksums and wrong-platform NROs without modifying the target. | `not tested` | |
 | 10 | Flag competing forks (including identical NACP title/author after external `.nro` replacement) as `reconfirmation_required`, show `Current binding` alongside competing candidates with `Cancel` focused by default, require explicit `Replace App` confirmation before overwriting, and exclude conflicted, unconfirmed, or stale packages from batch updates. | `not tested` | |

@@ -10,7 +10,7 @@ This document holds the verification status, architecture, update safety guarant
 | **NRO inspection (`make nro-inspect`)** | **Verified on host** | Shared C++ parser CLI used by the catalog generator. Host inspection is not console execution. |
 | **Switch 2 Cross-Build (`make docker-build`)** | **Verified in container** | Pinned `devkita64:20260219` + `libounce 20261127-1`; `audit-artifacts.sh` verified `OUN0 (platform=2, ver=1)`, `NACP`, embedded catalog bytes, `.debug_info`/`.symtab`, zero Switch 1/`OunceVK` linkage, and TLS policy |
 | **Horizon-styled UI screenshots** | **Rendered on host** | README screenshots come from the real `FramebufferRenderer` and `UpdaterController` compiled on macOS with sample data and the bundled Noto Sans font; on-console appearance with `pl:u` shared fonts is part of `Gate G1` |
-| **Physical Switch 2 Hardware (`Gate G1 / G2` / Post-v1)** | **Partial G1 evidence** | The CI candidate launched and showed 19 installed NROs with their NACP metadata. See [`docs/device-acceptance.md`](device-acceptance.md) for the candidate hash and outstanding gate checks. |
+| **Physical Switch 2 Hardware (`Gate G1 / G2` / Post-v1)** | **Partial G1 and G2 evidence** | The CI candidate launched and showed 19 installed NROs with their NACP metadata. Disposable KaiDump (direct NRO) and Akira (Single-NRO ZIP) updates passed with verified SD readback. See [`docs/device-acceptance.md`](device-acceptance.md) for build provenance and outstanding checks. |
 
 ## Architecture
 
@@ -106,10 +106,10 @@ Contract 1 now uses libzip for ZIP and ZIP64 validation and streams Store and De
 ## Milestones
 
 - **`v0.1.0` foundation:** Pinned `[ounce]` toolchain, portable core, `NRO0`/`OUN0`/`NACP` parser, GitHub Releases client, verified downloads, recoverable single-NRO transactions, Horizon-styled controller UI, and reproducible release packaging. Legacy `repos.json` still migrates.
-- **C1 (#13) through C10 (#20), plus C12 client work (#12, consolidating #7):** Catalog schema and registry, shared `nro-inspect`, reviewed publication tooling, embedded snapshot and freshness, five-level discovery, bindings, Add App, NACP ordering, Contract 1 ZIP, read-only kaiHEN diagnostics, and the controller surface (filters, source menu, Release Notes). Host and container evidence only.
+- **C1 (#13) through C10 (#20), plus C12 client work (#12, consolidating #7):** Catalog schema and registry, shared `nro-inspect`, reviewed publication tooling, embedded snapshot and freshness, five-level discovery, bindings, Add App, NACP ordering, Contract 1 ZIP, read-only kaiHEN diagnostics, and the controller surface (filters, source menu, Release Notes). Host and container checks passed. Physical coverage is tracked under #12.
 - **C11 (#9):** Managed-Resource ZIP, deferred Post-v1. Not in this binary.
 - **Self-update (#11):** Deferred Post-v1 pending physical hardware verification.
-- **Console acceptance (#12):** Initial G1 launch and inventory evidence and the G2 attempts are recorded in [`docs/device-acceptance.md`](device-acceptance.md). The direct NRO update passed after clock correction. The Single-NRO ZIP still failed at archive open and preserved the original NRO. G1 tracks optional coverage. The v1.0.0 release requires tester-approved G2 transaction evidence.
+- **Console acceptance (#12):** The direct NRO update passed after console clock correction. The Single-NRO ZIP update passed on CI commit `a81709ae91315f2b08cf38c4a1260f3a2cce7b7d` after libzip was switched to libounce entropy. The installed Akira 1.0.5 binary and state record matched the catalog member. Add App, other G2 checks, firmware, and the running kaiHEN version remain pending. G1 is optional for v1.0.0. See [`docs/device-acceptance.md`](device-acceptance.md).
 
 ## Release Artifacts
 
