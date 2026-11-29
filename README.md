@@ -73,6 +73,16 @@ To uninstall, delete `sdmc:/switch/KaiUpdater/` and `sdmc:/config/kaiupdater/` f
 - **Read-only kaiHEN:** Runtime status (`HenStatus` from `libkaihen`), the catalog SD fingerprint, and `sdmc:/kaihen/system.json` are inspection only. They are not a menu that writes those paths.
 - **Risk notice:** Experimental homebrew carries platform and account risks with no claims of undetectability or ban safety.
 
+## Requesting Catalog Additions
+
+KaiUpdater's default catalog tracks reviewed open-source Switch 2 homebrew published on GitHub Releases as standalone `.nro` binaries or Contract 1 Single-NRO `.zip` archives.
+
+- **Open an issue:** Use the [Request Homebrew for Catalog](../../issues/new?template=add-homebrew.yml) form with the upstream `https://github.com/<owner>/<repo>` URL and any Switch 2 asset selection notes.
+- **Open a pull request:** Add the repository's `package_id`, `repo_slug`, immutable `github_repo_id`, and `canonical_repo_url` to [`catalog/sources.json`](catalog/sources.json) (plus an entry in [`catalog/overrides.json`](catalog/overrides.json) when `asset_glob`, `channel`, `single_nro_zip`, or `default_target_rel` is needed), then run `python3 -m tools.catalog.schema_validator --check-repo-files`.
+- **Use on console immediately:** Any eligible GitHub repository can also be added directly on the console via `Minus` -> **Add App from GitHub URL** (`swkbd`) before it enters the shared catalog.
+
+Protected components (`kaiHEN`, `hbmenu`, `hbloader`), background plugins, `.nso` modules, exploit payloads, and multi-file Contract 2 resource archives (`#9`) are not accepted into the v1 catalog; see [`docs/catalog-governance.md`](docs/catalog-governance.md).
+
 ## Building
 
 Host tests run without Docker, and the Switch 2 NRO builds reproducibly via the pinned `Dockerfile` (`devkitpro/devkita64:20260219` + `[ounce]` `libounce`):

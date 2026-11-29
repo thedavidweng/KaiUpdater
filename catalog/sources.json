@@ -9,6 +9,13 @@
       "added_at": "2026-11-29T00:03:48Z"
     },
     {
+      "package_id": "abreloaded-nx2",
+      "repo_slug": "githubuser77777/abreloaded_nx2",
+      "github_repo_id": 1458259483,
+      "canonical_repo_url": "https://github.com/githubuser77777/abreloaded_nx2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
       "package_id": "akira-ounce",
       "repo_slug": "chiaki-ng/akira-ounce",
       "github_repo_id": 1457151160,
@@ -23,11 +30,60 @@
       "added_at": "2026-11-29T00:03:48Z"
     },
     {
+      "package_id": "brewstore",
+      "repo_slug": "HerXayah/brewstore",
+      "github_repo_id": 1458969556,
+      "canonical_repo_url": "https://github.com/HerXayah/brewstore",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "cemu-nx2",
+      "repo_slug": "TheAJLive/Cemu-NX2",
+      "github_repo_id": 1460296571,
+      "canonical_repo_url": "https://github.com/TheAJLive/Cemu-NX2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
       "package_id": "checkpoint",
       "repo_slug": "wowilookgood/Checkpoint",
       "github_repo_id": 1457269853,
       "canonical_repo_url": "https://github.com/wowilookgood/Checkpoint",
       "added_at": "2026-11-29T00:03:48Z"
+    },
+    {
+      "package_id": "chocolate-doom-nx",
+      "repo_slug": "kurumuz/chocolate-doom-nx",
+      "github_repo_id": 1457294666,
+      "canonical_repo_url": "https://github.com/kurumuz/chocolate-doom-nx",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "dkc2-recomp",
+      "repo_slug": "souldbminerr/DKC2Recomp-NX",
+      "github_repo_id": 1362010923,
+      "canonical_repo_url": "https://github.com/souldbminerr/DKC2Recomp-NX",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "dkc3-recomp",
+      "repo_slug": "souldbminerr/DKC3Recomp-NX",
+      "github_repo_id": 1363335874,
+      "canonical_repo_url": "https://github.com/souldbminerr/DKC3Recomp-NX",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "dolphin-nx2",
+      "repo_slug": "MegaCadeDev/dolphin-nx2",
+      "github_repo_id": 1458269164,
+      "canonical_repo_url": "https://github.com/MegaCadeDev/dolphin-nx2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "dusklight",
+      "repo_slug": "wowilookgood/dusklight",
+      "github_repo_id": 1457277863,
+      "canonical_repo_url": "https://github.com/wowilookgood/dusklight",
+      "added_at": "2026-11-29T03:08:44Z"
     },
     {
       "package_id": "eden-nx2",
@@ -44,6 +100,55 @@
       "added_at": "2026-11-29T00:03:48Z"
     },
     {
+      "package_id": "gba-kaihen",
+      "repo_slug": "jackspence7/GBA-kaiHEN",
+      "github_repo_id": 1457235896,
+      "canonical_repo_url": "https://github.com/jackspence7/GBA-kaiHEN",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "gdash-ounce",
+      "repo_slug": "bigbigrat18/gdash_ounce",
+      "github_repo_id": 1472131710,
+      "canonical_repo_url": "https://github.com/bigbigrat18/gdash_ounce",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "gmca",
+      "repo_slug": "thcolin/gamepad-media-center-aggregator",
+      "github_repo_id": 1264210043,
+      "canonical_repo_url": "https://github.com/thcolin/gamepad-media-center-aggregator",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "green-nx",
+      "repo_slug": "davidkalil10/green-nx_switch-2",
+      "github_repo_id": 1460320934,
+      "canonical_repo_url": "https://github.com/davidkalil10/green-nx_switch-2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "iz2s-cheese",
+      "repo_slug": "byizmysh/iz2s-cheese",
+      "github_repo_id": 1461504332,
+      "canonical_repo_url": "https://github.com/byizmysh/iz2s-cheese",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "jksv-ns2",
+      "repo_slug": "Aster145/JKSV-NS2",
+      "github_repo_id": 1457443899,
+      "canonical_repo_url": "https://github.com/Aster145/JKSV-NS2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "kaikart",
+      "repo_slug": "6rimson/KaiKart",
+      "github_repo_id": 1447834787,
+      "canonical_repo_url": "https://github.com/6rimson/KaiKart",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
       "package_id": "kailocale",
       "repo_slug": "thedavidweng/kailocale",
       "github_repo_id": 1471176328,
@@ -58,6 +163,20 @@
       "added_at": "2026-11-29T00:03:48Z"
     },
     {
+      "package_id": "kairadio",
+      "repo_slug": "mizuiroame/kairadio",
+      "github_repo_id": 1460937379,
+      "canonical_repo_url": "https://github.com/mizuiroame/kairadio",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "kaireader",
+      "repo_slug": "mizuiroame/kaireader",
+      "github_repo_id": 1469678001,
+      "canonical_repo_url": "https://github.com/mizuiroame/kaireader",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
       "package_id": "kaitube",
       "repo_slug": "Sank-kab/KaiTube",
       "github_repo_id": 1457307118,
@@ -65,11 +184,256 @@
       "added_at": "2026-11-29T00:03:48Z"
     },
     {
+      "package_id": "kaivideo",
+      "repo_slug": "mizuiroame/kaivideo",
+      "github_repo_id": 1460937495,
+      "canonical_repo_url": "https://github.com/mizuiroame/kaivideo",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "kaizhar",
+      "repo_slug": "wowilookgood/kaizhar",
+      "github_repo_id": 1457277255,
+      "canonical_repo_url": "https://github.com/wowilookgood/kaizhar",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "kirikiroid2-nx2",
+      "repo_slug": "pdapandapda/Kirikiroid2-NX2",
+      "github_repo_id": 1474216042,
+      "canonical_repo_url": "https://github.com/pdapandapda/Kirikiroid2-NX2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "lswtcs-sx2",
+      "repo_slug": "AlvaroEPena/lswtcs_sx2",
+      "github_repo_id": 1465441802,
+      "canonical_repo_url": "https://github.com/AlvaroEPena/lswtcs_sx2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "melee-switch2-port",
+      "repo_slug": "Prlxd/melee-switch2-port",
+      "github_repo_id": 1458539794,
+      "canonical_repo_url": "https://github.com/Prlxd/melee-switch2-port",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "metroid-zero-mission-nx",
+      "repo_slug": "JJTapiaXX/Metroid-Zero-Mission-NX",
+      "github_repo_id": 1415308964,
+      "canonical_repo_url": "https://github.com/JJTapiaXX/Metroid-Zero-Mission-NX",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "mgba-switch2",
+      "repo_slug": "wowilookgood/mgba",
+      "github_repo_id": 1457260262,
+      "canonical_repo_url": "https://github.com/wowilookgood/mgba",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "nces-switch2",
+      "repo_slug": "PennyLoafer5/nces-switch2",
+      "github_repo_id": 1458220434,
+      "canonical_repo_url": "https://github.com/PennyLoafer5/nces-switch2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "netsurf-switch2",
+      "repo_slug": "davidkalil10/netsurf-switch2",
+      "github_repo_id": 1462126716,
+      "canonical_repo_url": "https://github.com/davidkalil10/netsurf-switch2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "nfshp2-switch2",
+      "repo_slug": "HDErick/NFSHP2_Switch_Port",
+      "github_repo_id": 1460868290,
+      "canonical_repo_url": "https://github.com/HDErick/NFSHP2_Switch_Port",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "nhse",
+      "repo_slug": "sh00kapic/nhse",
+      "github_repo_id": 1434024535,
+      "canonical_repo_url": "https://github.com/sh00kapic/nhse",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "nxengine-evo",
+      "repo_slug": "ya-v-ia/ounce-nxengine-evo",
+      "github_repo_id": 1461129392,
+      "canonical_repo_url": "https://github.com/ya-v-ia/ounce-nxengine-evo",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "nxgallery",
+      "repo_slug": "wowilookgood/NXGallery",
+      "github_repo_id": 1457261433,
+      "canonical_repo_url": "https://github.com/wowilookgood/NXGallery",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "ouncemtp",
+      "repo_slug": "venustrikes/ouncemtp",
+      "github_repo_id": 1461512088,
+      "canonical_repo_url": "https://github.com/venustrikes/ouncemtp",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "ouncesx2",
+      "repo_slug": "nyathea/OunceSX2",
+      "github_repo_id": 1457445040,
+      "canonical_repo_url": "https://github.com/nyathea/OunceSX2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "pksm",
+      "repo_slug": "wowilookgood/PKSM",
+      "github_repo_id": 1457275268,
+      "canonical_repo_url": "https://github.com/wowilookgood/PKSM",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "ppsspp-nx2-kalil",
+      "repo_slug": "davidkalil10/ppsspp-nx2",
+      "github_repo_id": 1464494927,
+      "canonical_repo_url": "https://github.com/davidkalil10/ppsspp-nx2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "ppsspp-nx2-xitrix",
+      "repo_slug": "XITRIX/ppsspp-nx2",
+      "github_repo_id": 1464522924,
+      "canonical_repo_url": "https://github.com/XITRIX/ppsspp-nx2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "psp2i-switch2-port",
+      "repo_slug": "Prlxd/psp2i-switch2-port",
+      "github_repo_id": 1464146669,
+      "canonical_repo_url": "https://github.com/Prlxd/psp2i-switch2-port",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "punktfunk",
+      "repo_slug": "d0vere/punktfunk-client-switch2",
+      "github_repo_id": 1463570873,
+      "canonical_repo_url": "https://github.com/d0vere/punktfunk-client-switch2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "sdbench-nx2",
+      "repo_slug": "OverkillLabs3/sdbench-nx2",
+      "github_repo_id": 1467004607,
+      "canonical_repo_url": "https://github.com/OverkillLabs3/sdbench-nx2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "stremnx2",
+      "repo_slug": "davidkalil10/StremNX2",
+      "github_repo_id": 1461971483,
+      "canonical_repo_url": "https://github.com/davidkalil10/StremNX2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "super-moonlight-nx2",
+      "repo_slug": "davidkalil10/super-moonlight-nx2",
+      "github_repo_id": 1462253424,
+      "canonical_repo_url": "https://github.com/davidkalil10/super-moonlight-nx2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "sw2nes",
+      "repo_slug": "Rodpad/SW2NES",
+      "github_repo_id": 1454598530,
+      "canonical_repo_url": "https://github.com/Rodpad/SW2NES",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "sw2ps2",
+      "repo_slug": "Rodpad/SW2PS2",
+      "github_repo_id": 1464449436,
+      "canonical_repo_url": "https://github.com/Rodpad/SW2PS2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "sw2snes",
+      "repo_slug": "Rodpad/SW2SNES",
+      "github_repo_id": 1458292192,
+      "canonical_repo_url": "https://github.com/Rodpad/SW2SNES",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "sw2transfer",
+      "repo_slug": "Rodpad/SW2Transfer",
+      "github_repo_id": 1462043758,
+      "canonical_repo_url": "https://github.com/Rodpad/SW2Transfer",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
       "package_id": "switch-internal-speakers",
       "repo_slug": "souldbminerr/switch_internal_speakers_nro",
       "github_repo_id": 1455863427,
       "canonical_repo_url": "https://github.com/souldbminerr/switch_internal_speakers_nro",
       "added_at": "2026-11-29T00:03:48Z"
+    },
+    {
+      "package_id": "switch2iptv",
+      "repo_slug": "davidkalil10/switch2iptv",
+      "github_repo_id": 1460744992,
+      "canonical_repo_url": "https://github.com/davidkalil10/switch2iptv",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "switch2now",
+      "repo_slug": "davidkalil10/Switch2NOW",
+      "github_repo_id": 1460691356,
+      "canonical_repo_url": "https://github.com/davidkalil10/Switch2NOW",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "switchfin-nx2",
+      "repo_slug": "Lucaspec72/switchfin",
+      "github_repo_id": 1460827624,
+      "canonical_repo_url": "https://github.com/Lucaspec72/switchfin",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "torchlight-rekindled",
+      "repo_slug": "GreenSwampDweller/torchlight-rekindled",
+      "github_repo_id": 1426694716,
+      "canonical_repo_url": "https://github.com/GreenSwampDweller/torchlight-rekindled",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "toronja",
+      "repo_slug": "Olmectron/toronja",
+      "github_repo_id": 1462253130,
+      "canonical_repo_url": "https://github.com/Olmectron/toronja",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "unleashed-recomp",
+      "repo_slug": "Lightmaxifrvr/UnleashedRecomp-NX2",
+      "github_repo_id": 1458135179,
+      "canonical_repo_url": "https://github.com/Lightmaxifrvr/UnleashedRecomp-NX2",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "vita3k-nx",
+      "repo_slug": "NaGaa95/Vita3K-nx",
+      "github_repo_id": 1302447413,
+      "canonical_repo_url": "https://github.com/NaGaa95/Vita3K-nx",
+      "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "vita3k-nx2-kalil",
+      "repo_slug": "davidkalil10/Vita3K-nx2",
+      "github_repo_id": 1463566509,
+      "canonical_repo_url": "https://github.com/davidkalil10/Vita3K-nx2",
+      "added_at": "2026-11-29T03:08:44Z"
     }
   ]
 }

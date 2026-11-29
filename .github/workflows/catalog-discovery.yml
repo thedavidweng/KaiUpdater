@@ -24,19 +24,55 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Build nro-inspect
         run: make nro-inspect
 
-      - name: Discover candidates and audit repository identity
+      - name: Discover candidates and reconcile any open review pull request
+        id: discover
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          branch="automation/catalog-discovery"
+          git fetch origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null || true
+          pr_info="$(gh pr list --base main --head "$branch" --state open --json number,headRefOid --jq '.[0] // empty')"
+          pr_args=()
+          pr_number=""
+          pr_head=""
+          if [ -n "$pr_info" ] && git rev-parse --verify "refs/remotes/origin/$branch" >/dev/null 2>&1; then
+            pr_number="$(printf '%s' "$pr_info" | python3 -c 'import json,sys; print(json.load(sys.stdin)["number"])')"
+            pr_head="$(printf '%s' "$pr_info" | python3 -c 'import json,sys; print(json.load(sys.stdin)["headRefOid"])')"
+            remote_oid="$(git rev-parse "refs/remotes/origin/$branch")"
+            if [ "$remote_oid" != "$pr_head" ]; then
+              echo "Remote branch $branch moved ($remote_oid != $pr_head); aborting to avoid clobbering concurrent edits." >&2
+              exit 1
+            fi
+            merge_base="$(git merge-base HEAD "refs/remotes/origin/$branch")"
+            mkdir -p /tmp/pr-state
+            git show "${merge_base}:catalog/sources.json" > /tmp/pr-state/base-sources.json
+            git show "${merge_base}:catalog/overrides.json" > /tmp/pr-state/base-overrides.json
+            git show "refs/remotes/origin/${branch}:catalog/sources.json" > /tmp/pr-state/pr-sources.json
+            git show "refs/remotes/origin/${branch}:catalog/overrides.json" > /tmp/pr-state/pr-overrides.json
+            pr_args=(
+              --pr-base-sources /tmp/pr-state/base-sources.json
+              --pr-sources /tmp/pr-state/pr-sources.json
+              --pr-base-overrides /tmp/pr-state/base-overrides.json
+              --pr-overrides /tmp/pr-state/pr-overrides.json
+            )
+          fi
+          echo "pr_number=$pr_number" >> "$GITHUB_OUTPUT"
+          echo "pr_head=$pr_head" >> "$GITHUB_OUTPUT"
           python3 -m tools.catalog.discover \
             --sources catalog/sources.json \
             --overrides catalog/overrides.json \
+            "${pr_args[@]}" \
             --nro-inspect-bin build-host/nro-inspect \
             --write-sources catalog/sources.json \
+            --write-overrides catalog/overrides.json \
             --report-markdown /tmp/discovery-report.md \
             --report-json /tmp/discovery-report.json
 
@@ -57,34 +93,58 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          branch="automation/catalog-discovery"
+          pr_number="${{ steps.discover.outputs.pr_number }}"
+          pr_head="${{ steps.discover.outputs.pr_head }}"
           alerts="$(python3 -c 'import json; print(len(json.load(open("/tmp/discovery-report.json"))["trust_alerts"]))')"
           changed=0
-          if ! git diff --quiet -- catalog/sources.json; then
+          if ! git diff --quiet -- catalog/sources.json catalog/overrides.json; then
             changed=1
           fi
           if [ "$changed" -eq 0 ] && [ "$alerts" -eq 0 ]; then
-            echo "No source changes and no trust alerts."
+            if [ -n "$pr_number" ]; then
+              gh pr close "$pr_number" --comment "Closing automatically: all proposed catalog changes are now reconciled on \`main\` and no trust alerts remain."
+            fi
+            echo "No catalog changes against main and no trust alerts."
             exit 0
           fi
-          branch="automation/catalog-discovery"
-          git checkout -B "$branch"
-          # Identity is scoped to this commit. The workflow does not change git config.
-          commit() {
-            git -c user.name="github-actions[bot]" \
-              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit "$@"
-          }
-          if [ "$changed" -eq 1 ]; then
-            git add catalog/sources.json
-            commit -m "chore(catalog): propose discovery updates"
-          else
-            commit --allow-empty -m "chore(catalog): report discovery trust alerts"
-          fi
-          git push --force-with-lease -u origin "$branch"
+
           body="$(cat /tmp/discovery-report.md)"
-          existing="$(gh pr list --base main --head "$branch" --state open --json number --jq '.[0].number')"
-          if [ -n "$existing" ]; then
-            gh pr edit "$existing" --title "chore(catalog): review discovery proposals" --body "$body"
+          main_oid="$(git rev-parse HEAD)"
+          need_push=1
+          if [ -n "$pr_number" ] && [ -n "$pr_head" ]; then
+            pr_parent="$(git rev-parse "${pr_head}^" 2>/dev/null || true)"
+            if [ "$pr_parent" = "$main_oid" ] && git diff --quiet "$pr_head" -- catalog/sources.json catalog/overrides.json && [ "$alerts" -eq 0 ]; then
+              need_push=0
+            fi
+          fi
+
+          if [ "$need_push" -eq 1 ]; then
+            git checkout -B "$branch" "$main_oid"
+            # Identity is scoped to this commit. The workflow does not change git config.
+            commit() {
+              git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit "$@"
+            }
+            if [ "$changed" -eq 1 ]; then
+              git add catalog/sources.json catalog/overrides.json
+              commit -m "chore(catalog): propose discovery updates"
+            else
+              commit --allow-empty -m "chore(catalog): report discovery trust alerts"
+            fi
+            if [ -n "$pr_head" ]; then
+              git push --force-with-lease="refs/heads/$branch:$pr_head" -u origin "$branch"
+            else
+              git push --force-with-lease -u origin "$branch"
+            fi
+          fi
+
+          if [ -n "$pr_number" ]; then
+            current_body="$(gh pr view "$pr_number" --json body --jq '.body')"
+            if [ "$current_body" != "$body" ]; then
+              gh pr edit "$pr_number" --title "chore(catalog): review discovery proposals" --body "$body"
+            fi
           else
             gh pr create --base main --head "$branch" \
               --title "chore(catalog): review discovery proposals" \

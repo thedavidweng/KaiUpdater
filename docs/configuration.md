@@ -10,7 +10,7 @@ All KaiUpdater files on the console live under `sdmc:/config/kaiupdater/`:
 
 | File | Purpose |
 |---|---|
-| `bindings.json` | Source Bindings, keyed by `canonical_target_rel`. Each row records `source_kind` (`catalog_package` or `custom_repo`), `package_id`, `github_repo_id`, `repo_slug`, confirmation, the hash confirmed locally, and the original catalog identity used by Restore Upstream Source. |
+| `bindings.json` | Source Bindings, keyed by `canonical_target_rel`. Each row records `source_kind` (`catalog_package` or `custom_repo`), `package_id`, `github_repo_id`, `repo_slug`, confirmation, `reconfirmation_required` (set when a bound `.nro` is replaced externally by bytes not attributable to the bound repository), the hash confirmed locally, and the original catalog identity used by Restore Upstream Source. |
 | `custom_repos.json` | Custom repository definitions, kept per target and `owner/repo` so a previous fork remains defined after the active binding changes. Holds `name`, `asset`, `type` (`nro` or `zip`), `prerelease`, optional `pinned_tag`, and optional `sha256_asset`. |
 | `state.json` | `Installation Record` store with `schema_version = 2`, keyed by `canonical_target_rel`. Records `repo`, `package_id`, `github_repo_id`, `release_id`, `release_tag`, `asset_id`, `asset_name`, `nacp_version`, `installed_paths`, `installed_sha256`, and `installed_at`. A crashed replace may leave `state.json.prev` and `state.json.tmp`; startup restores `.prev` and does not treat a missing primary as an empty store. |
 | `catalog_v1.json` | Cached official catalog document. Replaced only after the downloaded body validates. Missing or invalid cache falls through to the embedded snapshot. |

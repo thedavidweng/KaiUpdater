@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Catalog Governance & Eligibility Policy
+    url: https://github.com/thedavidweng/KaiUpdater/blob/main/docs/catalog-governance.md
+    about: Review what packages qualify for the static v1 catalog and how Track A / Track B review works.

@@ -24,7 +24,7 @@ from typing import Any, Protocol
 from urllib.parse import unquote, urlsplit
 
 from tools.catalog.eligibility import check_repo_and_asset_eligibility
-from tools.catalog.schema_validator import PACKAGE_ID, validate_sources
+from tools.catalog.schema_validator import PACKAGE_ID, validate_overrides, validate_sources
 
 DEFAULT_FEED_URL = "https://raw.githubusercontent.com/ouncebrew/hblist/main/docs/index.md"
 GITHUB_API = "https://api.github.com"
@@ -495,6 +495,95 @@ def excluded_slugs(overrides: dict[str, Any]) -> dict[str, str]:
     return found
 
 
+def reconcile_pr_state(
+    *,
+    main_sources: dict[str, Any],
+    main_overrides: dict[str, Any],
+    base_sources: dict[str, Any],
+    base_overrides: dict[str, Any],
+    pr_sources: dict[str, Any],
+    pr_overrides: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Reconcile an open Track A review branch onto main without losing human edits.
+
+    Human edits on the open PR branch (customized package_id/notes in sources.json,
+    overrides or rejections in overrides.json, or removals) carry forward while
+    concurrent approvals and rejections merged to main take effect cleanly.
+    """
+    merged_overrides: dict[str, Any] = {"schema_version": main_overrides.get("schema_version", 1)}
+    for section in ("overrides", "excluded_repos"):
+        base_map = dict(base_overrides.get(section) or {})
+        main_map = dict(main_overrides.get(section) or {})
+        pr_map = dict(pr_overrides.get(section) or {})
+        out_map = {key: json.loads(json.dumps(val)) for key, val in main_map.items()}
+        for key, pr_val in pr_map.items():
+            if pr_val != base_map.get(key) and main_map.get(key) == base_map.get(key):
+                out_map[key] = json.loads(json.dumps(pr_val))
+        for key in base_map:
+            if key not in pr_map and key in out_map and main_map.get(key) == base_map.get(key):
+                del out_map[key]
+        if section in main_overrides or section in pr_overrides or out_map:
+            merged_overrides[section] = dict(sorted(out_map.items()))
+
+    def by_repo_id(doc: dict[str, Any]) -> dict[int, dict[str, Any]]:
+        result: dict[int, dict[str, Any]] = {}
+        for item in doc.get("sources", []):
+            if isinstance(item, dict) and isinstance(item.get("github_repo_id"), int):
+                result[item["github_repo_id"]] = item
+        return result
+
+    base_by_id = by_repo_id(base_sources)
+    main_by_id = by_repo_id(main_sources)
+    pr_by_id = by_repo_id(pr_sources)
+    blocked = excluded_slugs(merged_overrides)
+
+    reconciled_entries: list[dict[str, Any]] = []
+    taken_ids: set[str] = set()
+    known_slugs: set[str] = set()
+
+    for main_item in main_sources.get("sources", []):
+        if not isinstance(main_item, dict) or not isinstance(main_item.get("github_repo_id"), int):
+            continue
+        rid = main_item["github_repo_id"]
+        if rid in base_by_id and rid not in pr_by_id and main_item == base_by_id[rid]:
+            continue
+        chosen = dict(main_item)
+        if rid in pr_by_id and pr_by_id[rid] != base_by_id.get(rid) and main_item == base_by_id.get(rid):
+            chosen = dict(pr_by_id[rid])
+        slug = str(chosen.get("repo_slug", ""))
+        if slug.lower() in blocked:
+            continue
+        pkg_id = str(chosen.get("package_id", ""))
+        if pkg_id in taken_ids:
+            pkg_id = package_id_for(pkg_id, slug.partition("/")[2] or pkg_id, taken_ids)
+            chosen["package_id"] = pkg_id
+        taken_ids.add(pkg_id)
+        known_slugs.add(slug.lower())
+        reconciled_entries.append(chosen)
+
+    for rid, pr_item in pr_by_id.items():
+        if rid in base_by_id or rid in main_by_id:
+            continue
+        slug = str(pr_item.get("repo_slug", ""))
+        if slug.lower() in blocked or slug.lower() in known_slugs:
+            continue
+        chosen = dict(pr_item)
+        pkg_id = str(chosen.get("package_id", ""))
+        if pkg_id in taken_ids or PACKAGE_ID.fullmatch(pkg_id) is None:
+            pkg_id = package_id_for(pkg_id or slug, slug.partition("/")[2] or "package", taken_ids)
+            chosen["package_id"] = pkg_id
+        taken_ids.add(pkg_id)
+        known_slugs.add(slug.lower())
+        reconciled_entries.append(chosen)
+
+    reconciled_entries.sort(key=lambda item: item.get("package_id", ""))
+    merged_sources = {
+        "schema_version": main_sources.get("schema_version", 1),
+        "sources": reconciled_entries,
+    }
+    return merged_sources, merged_overrides
+
+
 def discover(
     *,
     sources: dict[str, Any],
@@ -503,16 +592,27 @@ def discover(
     provider: RepoMetadataProvider,
     nro_inspect_bin: Path | None = None,
     now: datetime | None = None,
+    base_sources: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], DiscoveryReport]:
     """Audit the existing registry and propose eligible new sources.
 
     Returns the updated source document (additions and reviewed renames applied)
     and the structured report. github_repo_id is never overwritten on mismatch.
+    When `base_sources` (main) is provided, report.proposed_additions and
+    report.proposed_renames reflect cumulative net proposals against `base_sources`.
     """
     report = DiscoveryReport()
     stamp = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     blocked = excluded_slugs(overrides)
-    entries = list(sources.get("sources", []))
+    entries = [
+        entry
+        for entry in sources.get("sources", [])
+        if not (
+            isinstance(entry, dict)
+            and isinstance(entry.get("repo_slug"), str)
+            and entry["repo_slug"].lower() in blocked
+        )
+    ]
     updated: list[dict[str, Any]] = []
 
     for entry in entries:
@@ -520,6 +620,8 @@ def discover(
             updated.append(entry)
             continue
         audited = _audit_existing(entry, provider, report)
+        if isinstance(audited.get("repo_slug"), str) and audited["repo_slug"].lower() in blocked:
+            continue
         updated.append(audited)
 
     known_ids = {
@@ -559,6 +661,30 @@ def discover(
     errors = validate_sources(document)
     if errors:
         raise DiscoveryError("proposed sources.json failed validation: " + "; ".join(errors))
+
+    if base_sources is not None:
+        base_by_id = {
+            item["github_repo_id"]: item
+            for item in base_sources.get("sources", [])
+            if isinstance(item, dict) and isinstance(item.get("github_repo_id"), int)
+        }
+        report.proposed_additions = [
+            dict(item) for item in merged if item["github_repo_id"] not in base_by_id
+        ]
+        report.proposed_renames = [
+            {
+                "package_id": item["package_id"],
+                "github_repo_id": item["github_repo_id"],
+                "from_repo_slug": base_by_id[item["github_repo_id"]]["repo_slug"],
+                "to_repo_slug": item["repo_slug"],
+                "to_canonical_repo_url": item["canonical_repo_url"],
+                "kind": "repo_renamed_or_transferred",
+                "review": "human review required; do not auto-merge",
+            }
+            for item in merged
+            if item["github_repo_id"] in base_by_id
+            and item["repo_slug"].lower() != str(base_by_id[item["github_repo_id"]].get("repo_slug", "")).lower()
+        ]
     return document, report
 
 
@@ -933,14 +1059,23 @@ def write_sources(path: Path, document: dict[str, Any]) -> None:
     path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
 
 
+def write_overrides(path: Path, document: dict[str, Any]) -> None:
+    path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Discover Track A catalog sources and audit repository identity")
     parser.add_argument("--sources", type=Path, default=Path("catalog/sources.json"))
     parser.add_argument("--overrides", type=Path, default=Path("catalog/overrides.json"))
+    parser.add_argument("--pr-base-sources", type=Path)
+    parser.add_argument("--pr-sources", type=Path)
+    parser.add_argument("--pr-base-overrides", type=Path)
+    parser.add_argument("--pr-overrides", type=Path)
     parser.add_argument("--input-markdown", type=Path)
     parser.add_argument("--feed-url", default=DEFAULT_FEED_URL)
     parser.add_argument("--nro-inspect-bin", type=Path)
     parser.add_argument("--write-sources", type=Path)
+    parser.add_argument("--write-overrides", type=Path)
     parser.add_argument("--report-markdown", type=Path)
     parser.add_argument("--report-json", type=Path)
     parser.add_argument("--offline", action="store_true", help="read only --input-markdown; do not fetch the feed")
@@ -949,10 +1084,27 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.offline and args.input_markdown is None:
         parser.error("--offline requires --input-markdown")
+    pr_flags = [args.pr_base_sources, args.pr_sources, args.pr_base_overrides, args.pr_overrides]
+    if any(flag is not None for flag in pr_flags) and not all(flag is not None for flag in pr_flags):
+        parser.error("--pr-base-sources, --pr-sources, --pr-base-overrides, and --pr-overrides must be used together")
 
     try:
-        sources = load_sources(args.sources)
-        overrides = load_overrides(args.overrides)
+        main_sources = load_sources(args.sources)
+        main_overrides = load_overrides(args.overrides)
+        base_for_report: dict[str, Any] | None = None
+        if args.pr_sources is not None:
+            sources, overrides = reconcile_pr_state(
+                main_sources=main_sources,
+                main_overrides=main_overrides,
+                base_sources=load_sources(args.pr_base_sources),
+                base_overrides=load_overrides(args.pr_base_overrides),
+                pr_sources=load_sources(args.pr_sources),
+                pr_overrides=load_overrides(args.pr_overrides),
+            )
+            base_for_report = main_sources
+        else:
+            sources = main_sources
+            overrides = main_overrides
         markdown = _read_markdown(args)
         token = args.token or _env_token()
         provider: RepoMetadataProvider = GitHubHttpProvider(token=token)
@@ -962,7 +1114,12 @@ def main(argv: list[str] | None = None) -> int:
             markdown=markdown,
             provider=provider,
             nro_inspect_bin=args.nro_inspect_bin,
+            base_sources=base_for_report,
         )
+        known_ids = {item["package_id"] for item in document["sources"]}
+        override_errors = validate_overrides(overrides, known_package_ids=known_ids if known_ids else None)
+        if override_errors:
+            raise DiscoveryError("reconciled overrides.json failed validation: " + "; ".join(override_errors))
     except DiscoveryError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -971,6 +1128,8 @@ def main(argv: list[str] | None = None) -> int:
     payload = report.to_dict()
     if args.write_sources is not None:
         write_sources(args.write_sources, document)
+    if args.write_overrides is not None:
+        write_overrides(args.write_overrides, overrides)
     if args.report_markdown is not None:
         args.report_markdown.write_text(body, encoding="utf-8")
     if args.report_json is not None:

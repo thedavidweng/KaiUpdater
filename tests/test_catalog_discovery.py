@@ -19,6 +19,7 @@ from tools.catalog.discover import (  # noqa: E402
     discover,
     normalize_github_url,
     parse_feed_markdown,
+    reconcile_pr_state,
 )
 from tools.catalog.schema_validator import validate_sources  # noqa: E402
 
@@ -326,6 +327,93 @@ class ParseShapeTests(unittest.TestCase):
         self.assertIsNone(by_name["Moonlight"].ref)
         dumped = json.dumps([entry.name for entry in entries])
         self.assertNotIn("\\u2014", dumped)
+
+
+class RepeatedRunReconciliationTests(unittest.TestCase):
+    def test_repeated_runs_preserve_human_edits_rejections_and_main_approvals(self) -> None:
+        provider = FakeProvider()
+        provider.add(8, "Rix565/ouncedonut")
+        provider.add(9, "souldbminerr/bad-apple-switch")
+        provider.add(10, "example/concurrent-main")
+        donut_url = "https://github.com/Rix565/ouncedonut/releases/download/v1/Donut.nro"
+        apple_url = "https://github.com/souldbminerr/bad-apple-switch/releases/download/v1/bad-apple.nro"
+        provider.release_map["rix565/ouncedonut"] = [_release(_asset("Donut.nro", donut_url))]
+        provider.release_map["souldbminerr/bad-apple-switch"] = [_release(_asset("bad-apple.nro", apple_url))]
+        feed_md = """
+| Name | Open Source | Type |
+|---|---|---|
+| Donut | [Yes](https://github.com/Rix565/ouncedonut) | Application |
+| Bad Apple! | [Yes](https://github.com/souldbminerr/bad-apple-switch) | Application |
+"""
+        base_sources = _sources()
+        base_overrides = _overrides()
+
+        # Run 1 opens the PR proposing donut + bad-apple.
+        pr_sources_run1, report_run1 = discover(
+            sources=base_sources,
+            overrides=base_overrides,
+            markdown=feed_md,
+            provider=provider,
+        )
+        self.assertEqual([item["package_id"] for item in report_run1.proposed_additions], ["donut", "bad-apple"])
+
+        # Human edits the open PR branch:
+        # 1. Renames package_id "donut" -> "ouncedonut", customizes notes, and adds an override.
+        # 2. Rejects souldbminerr/bad-apple-switch via excluded_repos and removes it from sources.json.
+        pr_sources_edited = _sources(
+            {
+                "package_id": "ouncedonut",
+                "github_repo_id": 8,
+                "repo_slug": "Rix565/ouncedonut",
+                "canonical_repo_url": "https://github.com/Rix565/ouncedonut",
+                "added_at": WHEN,
+                "notes": "Reviewed by maintainer: keep package_id ouncedonut.",
+            }
+        )
+        pr_overrides_edited = {
+            "schema_version": 1,
+            "overrides": {
+                "ouncedonut": {
+                    "default_target_rel": "switch/ouncedonut/Donut.nro",
+                },
+            },
+            "excluded_repos": {
+                **base_overrides.get("excluded_repos", {}),
+                "souldbminerr/bad-apple-switch": {
+                    "reason": "Maintainer declined demo package on PR.",
+                },
+            },
+        }
+
+        # Meanwhile on main, another package (concurrent-main) was approved and merged.
+        main_sources = _sources(_source("concurrent-main", 10, "example/concurrent-main"))
+        main_overrides = _overrides()
+
+        reconciled_sources, reconciled_overrides = reconcile_pr_state(
+            main_sources=main_sources,
+            main_overrides=main_overrides,
+            base_sources=base_sources,
+            base_overrides=base_overrides,
+            pr_sources=pr_sources_edited,
+            pr_overrides=pr_overrides_edited,
+        )
+
+        # Run 2 executes against the reconciled state and computes report vs main_sources.
+        final_sources, report_run2 = discover(
+            sources=reconciled_sources,
+            overrides=reconciled_overrides,
+            markdown=feed_md,
+            provider=provider,
+            base_sources=main_sources,
+        )
+
+        self.assertEqual([item["package_id"] for item in final_sources["sources"]], ["concurrent-main", "ouncedonut"])
+        ouncedonut = next(item for item in final_sources["sources"] if item["package_id"] == "ouncedonut")
+        self.assertEqual(ouncedonut["notes"], "Reviewed by maintainer: keep package_id ouncedonut.")
+        self.assertEqual(ouncedonut["added_at"], WHEN)
+        self.assertIn("souldbminerr/bad-apple-switch", reconciled_overrides["excluded_repos"])
+        self.assertIn("ouncedonut", reconciled_overrides["overrides"])
+        self.assertEqual([item["package_id"] for item in report_run2.proposed_additions], ["ouncedonut"])
 
 
 if __name__ == "__main__":

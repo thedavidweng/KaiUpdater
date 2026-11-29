@@ -1,0 +1,76 @@
+name: Request Homebrew for Catalog
+description: Propose an open-source Switch 2 homebrew repository for the reviewed KaiUpdater catalog
+title: "[Catalog]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Submit a GitHub repository that publishes native Nintendo Switch 2 (`OUN0` / `libounce`) `.nro` releases.
+        Read [`docs/catalog-governance.md`](https://github.com/thedavidweng/KaiUpdater/blob/main/docs/catalog-governance.md) before opening a request.
+
+  - type: input
+    id: repo_url
+    attributes:
+      label: GitHub Repository URL
+      description: Canonical HTTPS URL of the upstream GitHub repository (`https://github.com/<owner>/<repo>`).
+      placeholder: https://github.com/owner/app
+    validations:
+      required: true
+
+  - type: input
+    id: package_id
+    attributes:
+      label: Suggested Package ID
+      description: Lowercase identifier matching `^[a-z0-9][a-z0-9._-]{0,63}$` (optional; maintainers will finalize).
+      placeholder: example-nx2
+    validations:
+      required: false
+
+  - type: dropdown
+    id: install_contract
+    attributes:
+      label: Release Asset Format
+      description: KaiUpdater v1 supports standalone `.nro` assets and Contract 1 Single-NRO `.zip` archives. Multi-file managed-resource archives (Contract 2, `#9`) are deferred Post-v1.
+      options:
+        - Direct .nro release asset
+        - Contract 1 Single-NRO .zip (archive contains one .nro and optional README/LICENSE text only)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: channel
+    attributes:
+      label: Release Channel
+      options:
+        - stable (default; non-prerelease GitHub Releases)
+        - prerelease (include GitHub Pre-releases)
+        - rolling (single rolling release tag updated in place)
+      default: 0
+    validations:
+      required: true
+
+  - type: textarea
+    id: overrides
+    attributes:
+      label: Asset Selection & Target Path Notes
+      description: |
+        If the release contains multiple `.nro` or `.zip` files (for example, both Switch 1 and Switch 2 builds), specify the exact Switch 2 asset glob (`asset_glob`), archive member (`zip_nro_member` for Single-NRO ZIPs), and preferred install path under `sdmc:/switch/`.
+      placeholder: |
+        asset_glob: app-switch2.nro
+        default_target_rel: switch/app/app-switch2.nro
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: eligibility
+    attributes:
+      label: Eligibility Checklist
+      description: All items below are mandatory under KaiUpdater catalog policy.
+      options:
+        - label: Published on GitHub Releases with a valid native Switch 2 `.nro` (`OUN0` platform 2, `ASET`, and non-empty `NACP` version).
+          required: true
+        - label: Installs only to `sdmc:/switch/*.nro` or `sdmc:/switch/<app>/*.nro` (does not require extra runtime data directories under Contract 2).
+          required: true
+        - label: Not `kaiHEN`, `hbmenu`, `hbloader`, a background plugin, a `.nso` / `.kip` / `.nsp` module, a PC tool, or a `bootstrap.bin` / exploit payload.
+          required: true

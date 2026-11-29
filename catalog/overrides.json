@@ -4,6 +4,9 @@
     "90dns-tester": {
       "default_target_rel": "switch/90DNS-Tester/Switch_90DNS_tester.nro"
     },
+    "abreloaded-nx2": {
+      "default_target_rel": "switch/abreloaded_nx2/abreloaded_nx.nro"
+    },
     "akira-ounce": {
       "install_type": "single_nro_zip",
       "asset_glob": "akira-ounce-*[0-9].zip",
@@ -13,8 +16,29 @@
     "blacklist-tool": {
       "default_target_rel": "switch/blacklist-tool/blacklist-tool-switch2.nro"
     },
+    "brewstore": {
+      "default_target_rel": "switch/brewstore/brewstore.nro"
+    },
+    "cemu-nx2": {
+      "default_target_rel": "switch/Cemu-NX2/cemu-switch2.nro"
+    },
     "checkpoint": {
       "default_target_rel": "switch/Checkpoint/Checkpoint-hen.nro"
+    },
+    "chocolate-doom-nx": {
+      "default_target_rel": "switch/chocolate-doom-nx/doom.nro"
+    },
+    "dkc2-recomp": {
+      "default_target_rel": "switch/DKC2Recomp-NX/dkc2-ounce.nro"
+    },
+    "dkc3-recomp": {
+      "default_target_rel": "switch/DKC3Recomp-NX/dkc3-ounce.nro"
+    },
+    "dolphin-nx2": {
+      "default_target_rel": "switch/dolphin-nx2/dolphin.nro"
+    },
+    "dusklight": {
+      "default_target_rel": "switch/dusklight/dusklight.nro"
     },
     "eden-nx2": {
       "default_target_rel": "switch/Eden-NX2/eden-switch2.nro"
@@ -23,6 +47,32 @@
       "channel": "prerelease",
       "default_target_rel": "switch/Eden-Switch2-POC/eden.nro"
     },
+    "gba-kaihen": {
+      "default_target_rel": "switch/GBA-kaiHEN/mgba.nro"
+    },
+    "gdash-ounce": {
+      "default_target_rel": "switch/gdash_ounce/gdash_ounce.nro"
+    },
+    "gmca": {
+      "install_type": "single_nro_zip",
+      "asset_glob": "GMCA-switch2.nro.zip",
+      "zip_nro_member": "GMCA-switch2.nro",
+      "default_target_rel": "switch/GMCA/GMCA-switch2.nro"
+    },
+    "green-nx": {
+      "asset_glob": "green-nx-switch2.nro",
+      "default_target_rel": "switch/green-nx/green-nx-switch2.nro"
+    },
+    "iz2s-cheese": {
+      "default_target_rel": "switch/iz2s-cheese/iz2s-cheese.nro"
+    },
+    "jksv-ns2": {
+      "default_target_rel": "switch/JKSV-NS2/JKSV-NS2.nro"
+    },
+    "kaikart": {
+      "asset_glob": "KaiKart-*.nro",
+      "default_target_rel": "switch/KaiKart/KaiKart.nro"
+    },
     "kailocale": {
       "asset_glob": "KaiLocale.nro",
       "default_target_rel": "switch/KaiLocale/KaiLocale.nro"
@@ -30,20 +80,162 @@
     "kaiplayer": {
       "default_target_rel": "switch/KaiPlayer/KaiPlayer.nro"
     },
+    "kairadio": {
+      "default_target_rel": "switch/KaiRadio/KaiRadio.nro"
+    },
+    "kaireader": {
+      "default_target_rel": "switch/KaiReader/KaiReader.nro"
+    },
     "kaitube": {
       "channel": "rolling",
       "asset_glob": "KaiTube-*.nro",
       "default_target_rel": "switch/KaiTube/KaiTube.nro"
     },
+    "kaivideo": {
+      "default_target_rel": "switch/KaiVideo/KaiVideo.nro"
+    },
+    "kaizhar": {
+      "default_target_rel": "switch/kaizhar/kaizhar.nro"
+    },
+    "kirikiroid2-nx2": {
+      "asset_glob": "kirikiroid2-nx2.nro",
+      "default_target_rel": "switch/Kirikiroid2-NX2/kirikiroid2-nx2.nro"
+    },
+    "lswtcs-sx2": {
+      "default_target_rel": "switch/lswtcs_sx2/lswtcs-sx2.nro"
+    },
+    "melee-switch2-port": {
+      "default_target_rel": "switch/melee-switch2-port/melee-switch2-port.nro"
+    },
+    "metroid-zero-mission-nx": {
+      "asset_glob": "mzmnx-switch2.nro",
+      "default_target_rel": "switch/Metroid-Zero-Mission-NX/mzmnx-switch2.nro"
+    },
+    "mgba-switch2": {
+      "default_target_rel": "switch/mgba/mgba.nro"
+    },
+    "nces-switch2": {
+      "default_target_rel": "switch/nces-switch2/nces-switch2.nro"
+    },
+    "netsurf-switch2": {
+      "asset_glob": "netsurf-switch2.nro",
+      "default_target_rel": "switch/netsurf-switch2/netsurf-switch2.nro"
+    },
+    "nfshp2-switch2": {
+      "asset_glob": "NFSHP2-Switch2.nro",
+      "default_target_rel": "switch/NFSHP2-Switch2/NFSHP2-Switch2.nro"
+    },
+    "nhse": {
+      "default_target_rel": "switch/nhse/nhse.nro"
+    },
+    "nxengine-evo": {
+      "default_target_rel": "switch/Ounce-NXEngine-Evo/Ounce-NXEngine-Evo.nro"
+    },
+    "nxgallery": {
+      "default_target_rel": "switch/NXGallery/NXGallery-hen.nro"
+    },
+    "ouncemtp": {
+      "default_target_rel": "switch/ouncemtp/ouncemtp.nro"
+    },
+    "ouncesx2": {
+      "default_target_rel": "switch/OunceSX2/OunceSX2.nro"
+    },
+    "pksm": {
+      "default_target_rel": "switch/PKSM/PKSM-hen.nro"
+    },
+    "ppsspp-nx2-kalil": {
+      "default_target_rel": "switch/ppsspp-nx2-kalil/PPSSPP-switch2.nro"
+    },
+    "ppsspp-nx2-xitrix": {
+      "default_target_rel": "switch/ppsspp-nx2/PPSSPP-NX2.nro"
+    },
+    "psp2i-switch2-port": {
+      "default_target_rel": "switch/psp2i-switch2-port/psp2i.nro"
+    },
+    "punktfunk": {
+      "default_target_rel": "switch/punktfunk/punktfunk-switch2.nro"
+    },
+    "sdbench-nx2": {
+      "install_type": "single_nro_zip",
+      "asset_glob": "sdbench-nx2-*.zip",
+      "zip_nro_member": "switch/sdbench.nro",
+      "default_target_rel": "switch/sdbench.nro"
+    },
+    "stremnx2": {
+      "asset_glob": "stremnx-switch2.nro",
+      "default_target_rel": "switch/StremNX2/stremnx-switch2.nro"
+    },
+    "super-moonlight-nx2": {
+      "asset_glob": "super-moonlight-nx2.nro",
+      "default_target_rel": "switch/super-moonlight-nx2/super-moonlight-nx2.nro"
+    },
+    "sw2nes": {
+      "default_target_rel": "switch/SW2NES/sw2nes.nro"
+    },
+    "sw2ps2": {
+      "default_target_rel": "switch/SW2PS2/sw2ps2.nro"
+    },
+    "sw2snes": {
+      "default_target_rel": "switch/SW2SNES/sw2snes.nro"
+    },
+    "sw2transfer": {
+      "default_target_rel": "switch/SW2Transfer/sw2transfer.nro"
+    },
     "switch-internal-speakers": {
       "default_target_rel": "switch/switch_internal_speakers_nro/switch_internal_speakers_nro.nro"
+    },
+    "switch2iptv": {
+      "asset_glob": "IptvPlayerSwitch-switch2.nro",
+      "default_target_rel": "switch/switch2iptv/IptvPlayerSwitch-switch2.nro"
+    },
+    "switch2now": {
+      "asset_glob": "SwitchNOW-switch2.nro",
+      "default_target_rel": "switch/Switch2NOW/SwitchNOW-switch2.nro"
+    },
+    "switchfin-nx2": {
+      "default_target_rel": "switch/SwitchfinNX2/SwitchfinNX2.nro"
+    },
+    "torchlight-rekindled": {
+      "install_type": "single_nro_zip",
+      "asset_glob": "TorchlightRekindled-*-switch2.zip",
+      "zip_nro_member": "switch/torchlight/torchlight.nro",
+      "default_target_rel": "switch/torchlight/torchlight.nro"
+    },
+    "toronja": {
+      "asset_glob": "toronja-switch2.nro",
+      "default_target_rel": "switch/toronja/toronja-switch2.nro"
+    },
+    "unleashed-recomp": {
+      "default_target_rel": "switch/UnleashedRecomp/UnleashedRecomp.nro"
+    },
+    "vita3k-nx": {
+      "asset_glob": "Vita3K-NX2.nro",
+      "default_target_rel": "switch/Vita3K-nx/Vita3K-NX2.nro"
+    },
+    "vita3k-nx2-kalil": {
+      "default_target_rel": "switch/Vita3K-nx2/Vita3K-switch2.nro"
     }
   },
   "excluded_repos": {
+    "cybervisi0n/pokeplatinum": {
+      "reason": "Requires a Contract 2 managed-resource archive."
+    },
+    "misshexa66/ringracers-ounce": {
+      "reason": "Requires a Contract 2 managed-resource archive and exceeds the v1 asset size cap."
+    },
+    "misshexa66/srb2-ounce": {
+      "reason": "Requires a Contract 2 managed-resource archive."
+    },
     "nerdsmcgee/kaihen-ftpd-plugin": {
       "reason": "Background plugin."
     },
     "nerdsmcgee/retroarch-s2": {
+      "reason": "Requires a Contract 2 managed-resource archive."
+    },
+    "nerdsmcgee/sm64ex-alo-s2": {
+      "reason": "Archive nests a release-specific directory and extra manifest files outside Contract 1."
+    },
+    "nerdsmcgee/sonic3air-s2": {
       "reason": "Requires a Contract 2 managed-resource archive."
     },
     "ouncebrew/kaihen": {
@@ -51,6 +243,12 @@
     },
     "ouncebrew/ounce-hbmenu": {
       "reason": "Protected homebrew menu."
+    },
+    "sergaliciousnes/xstarbound-switch2": {
+      "reason": "Requires a Contract 2 managed-resource archive."
+    },
+    "sh00kapic/pkforge-switch2": {
+      "reason": "Ships multiple distinct flavor NROs in a single release without a canonical default variant."
     },
     "souldbminerr/openrct2-switch": {
       "reason": "Requires a Contract 2 managed-resource archive."
