@@ -1,14 +1,16 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <span>
+#include <vector>
 #include <string>
 #include <string_view>
 
 namespace kaiupdater {
 
-/// Contract 1 streaming ZIP limits. Defaults reject zip bombs and huge archives
-/// without false-rejecting small valid ZIPs.
+/// Streaming ZIP entry, size and expansion limits.
 struct ZipExtractLimits {
     std::uint64_t max_entries = 256;
     std::uint64_t max_single_nro_uncompressed_bytes = 192ULL * 1024ULL * 1024ULL;
@@ -38,5 +40,28 @@ bool extract_single_nro_from_zip(const std::filesystem::path& zip_path,
                                  std::string& out_extracted_sha256,
                                  std::uint64_t& out_extracted_size,
                                  std::string& out_error);
+
+struct ManagedZipFile {
+    std::string member_path;
+    std::string target_rel;
+    std::uint64_t size = 0;
+    std::string sha256;
+};
+
+/// Stages exactly the reviewed files, returning one numbered staging path per
+/// mapping in order. Only exact exclusions or excluded subtrees ending in '/'
+/// are ignored. The main NRO anchors every destination to one app directory.
+/// The caller must verify the downloaded archive and supply a new staging
+/// directory under the transaction's private temporary area.
+bool stage_managed_zip(const std::filesystem::path& zip_path,
+                       const std::filesystem::path& staging_dir,
+                       std::string_view main_target_rel,
+                       std::string_view self_nro_rel,
+                       std::span<const ManagedZipFile> files,
+                       std::span<const std::string> excluded_members,
+                       const ZipExtractLimits& limits,
+                       std::vector<std::filesystem::path>& out_staged,
+                       std::string& out_error,
+                       const std::atomic<bool>* cancel_flag = nullptr);
 
 } // namespace kaiupdater

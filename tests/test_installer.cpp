@@ -974,6 +974,83 @@ bool zip_left_untouched(const std::filesystem::path& target,
            !std::filesystem::exists(installer.tmp_dir() / "tx_dummy");
 }
 
+void test_managed_zip_staging() {
+    using namespace kaiupdater;
+    const auto tmp = std::filesystem::temp_directory_path() / "kaiupdater_test_managed_zip";
+    std::filesystem::remove_all(tmp);
+    const auto archive = tmp / "demo.zip";
+    const auto stage = tmp / "stage";
+    const std::string main_target = "switch/Demo/Demo.nro";
+    const auto main = make_nro_bytes("2.0.0");
+    const auto loader = make_nro_bytes("1.1.0");
+    const std::vector<std::uint8_t> resource{1, 2, 3};
+    const std::vector<std::uint8_t> save{4, 5, 6};
+    const auto mapping = [](std::string member, std::string target, const auto& bytes) {
+        return ManagedZipFile{std::move(member), std::move(target), bytes.size(), sha256_hex(bytes)};
+    };
+    const std::vector<ManagedZipFile> contract{
+        mapping("bundle/Demo.nro", main_target, main),
+        mapping("bundle/Game.nro", "switch/Demo/Game.nro", loader),
+        mapping("bundle/menu.dat", "switch/Demo/menus/default.dat", resource),
+    };
+    const std::vector<std::string> exclusions{"bundle/save/"};
+    const std::vector<ZipMember> contents{
+        deflated_member("bundle/Game.nro", loader),
+        stored_member("bundle/menu.dat", resource),
+        stored_member("bundle/Demo.nro", main),
+        stored_member("bundle/save/user.sav", save),
+    };
+    std::vector<std::filesystem::path> staged;
+    std::string error;
+    const auto extract = [&](const auto& files, const std::atomic<bool>* cancel = nullptr) {
+        return stage_managed_zip(archive, stage, main_target, "switch/KaiUpdater/KaiUpdater.nro",
+                                 files, exclusions, ZipExtractLimits{}, staged, error, cancel);
+    };
+    write_bytes(archive, build_zip(contents));
+    assert(extract(contract) && staged.size() == contract.size());
+    for (std::size_t index = 0; index < contract.size(); ++index) {
+        assert(disk_hash(staged[index]) == contract[index].sha256);
+    }
+    assert(!std::filesystem::exists(stage / "bundle"));
+    assert(!extract(contract));
+    assert(std::filesystem::is_regular_file(stage / "0"));
+    std::filesystem::remove_all(stage);
+
+    const std::atomic<bool> cancelled{true};
+    assert(!extract(contract, &cancelled) && !std::filesystem::exists(stage));
+    assert(error == "ZIP staging cancelled");
+    auto changed = contract;
+    changed[1].sha256 = std::string(64, '0');
+    assert(!extract(changed) && !std::filesystem::exists(stage));
+    changed = contract;
+    changed[2].target_rel = "switch/Demo/save/user.sav";
+    assert(!extract(changed) && !std::filesystem::exists(stage));
+    changed[2].target_rel = "switch/Other/data.dat";
+    assert(!extract(changed) && !std::filesystem::exists(stage));
+    changed[2].target_rel = "switch/Demo/GAME.NRO";
+    assert(!extract(changed) && !std::filesystem::exists(stage));
+
+    auto members = contents;
+    members.push_back(stored_member("bundle/kaihen/plugins/update.nso", resource));
+    write_bytes(archive, build_zip(members));
+    assert(!extract(contract) && !std::filesystem::exists(stage));
+    members.back() = stored_member("bundle/unreviewed.dat", resource);
+    write_bytes(archive, build_zip(members));
+    assert(!extract(contract) && !std::filesystem::exists(stage));
+    members.erase(members.begin());
+    members.pop_back();
+    write_bytes(archive, build_zip(members));
+    assert(!extract(contract) && !std::filesystem::exists(stage));
+    members = contents;
+    const auto wrong_platform = make_nro_bytes("1.1.0", false);
+    members[0] = stored_member("bundle/Game.nro", wrong_platform);
+    changed = contract;
+    changed[1] = mapping("bundle/Game.nro", "switch/Demo/Game.nro", wrong_platform);
+    write_bytes(archive, build_zip(members));
+    assert(!extract(changed) && !std::filesystem::exists(stage));
+    std::filesystem::remove_all(tmp);
+}
+
 void test_single_nro_zip_contract() {
     const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "kaiupdater_test_zipnro";
     std::filesystem::remove_all(tmp);
@@ -1494,6 +1571,7 @@ int main(int argc, char** argv) {
     test_subprocess_fat_crash_recovery(argv[0]);
     test_recovery_required_does_not_overwrite_state();
     test_single_nro_zip_contract();
+    test_managed_zip_staging();
     test_malformed_zip_corpus();
     return 0;
 }
