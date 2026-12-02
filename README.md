@@ -8,7 +8,7 @@ KaiUpdater is a native homebrew update manager for Switch 2 consoles running kai
 
 You can add an uncataloged GitHub app on the console with `swkbd`, confirm or switch a fork before the first install, and restore the upstream source later. Downloads are SHA-256 checked and applied through a recoverable file transaction. Catalog Single-NRO ZIPs (Contract 1) are extracted to the one declared `.nro` and then take the same path. kaiHEN runtime status and `system.json` shared-library verification are read only; KaiUpdater never writes kaiHEN, `hbmenu`, plugins, or system files, and it does not update itself.
 
-The project is still experimental. Host C++ and Python suites, ASan/UBSan/TSan, `nro-inspect`, and the reproducible Docker Switch 2 `libounce` build plus artifact audit pass. Physical Switch 2 console acceptance is pending ([`docs/device-acceptance.md`](docs/device-acceptance.md)). Contract 2 Managed-Resource ZIP (`#9`) and self-update (`#11`) are deferred Post-v1.
+The project is still experimental. Host C++ and Python suites, ASan/UBSan/TSan, `nro-inspect`, and the reproducible Docker Switch 2 `libounce` build plus artifact audit pass. Initial physical Switch 2 testing on firmware `23.0.1` verified launch/discovery, direct `.nro` update, and Contract 1 Single-NRO `.zip` extraction; remaining console acceptance items are tracked in [`docs/device-acceptance.md`](docs/device-acceptance.md). Contract 2 Managed-Resource ZIP (`#9`) and self-update (`#11`) are deferred Post-v1.
 
 ## Screenshots
 
@@ -31,14 +31,12 @@ Screenshots are rendered on a Mac by the app's own Framebuffer renderer and cont
 
 ## Requirements
 
-- Nintendo Switch 2 with kaiHEN (hardware validation pending)
+- Nintendo Switch 2 with kaiHEN (initial hardware checks verified on firmware `23.0.1`; full acceptance in progress)
 - An internet connection for catalog refresh and downloads; the embedded catalog still works offline
 
 ## Installation
 
-No release has been published yet. Build the NRO yourself (see [Building](#building)).
-
-1. Run `make docker-build`, then copy `dist/sd/switch/kaiupdater/kaiupdater.nro` to `sdmc:/switch/kaiupdater/kaiupdater.nro` on your SD card.
+1. Download `KaiUpdater-v<version>-sd.zip` from [GitHub Releases](../../releases) and extract it to the root of your SD card (so `sdmc:/switch/kaiupdater/kaiupdater.nro` is in place), or copy `kaiupdater.nro` there directly. To build from source instead, run `make docker-build` and copy `dist/sd/switch/kaiupdater/kaiupdater.nro`.
 2. Start kaiHEN, open `hbmenu`, and launch KaiUpdater. It creates `sdmc:/config/kaiupdater/` as it needs files. You do not write those files yourself.
 3. If an older `sdmc:/config/kaiupdater/repos.json` is present, the first launch copies every entry into `custom_repos.json` and `bindings.json` and leaves `repos.json` in place. `config.json` remains optional.
 
@@ -63,7 +61,7 @@ To uninstall, delete `sdmc:/switch/kaiupdater/` (or legacy `sdmc:/switch/KaiUpda
 | **X** | Refresh the catalog and check custom sources |
 | **Y** | Batch-update verified apps with a fresh newer release |
 | **L / R** | Switch filter tabs: All, Updates, Up to date, Unidentified |
-| **Minus (`-`)** | Manage Sources & Diagnostics: Add App from GitHub URL, Bind / Switch Source, Restore Upstream Source, Switch Channel, Select Release Asset, Unbind / Remove Custom Source, View Release Notes, kaiHEN System Diagnostics (Read-Only) |
+| **Minus (`-`)** | Manage Sources & Diagnostics: Add App from GitHub URL, Bind / Switch Source, Restore Upstream Source, Switch Channel, Select Release Asset, Update Manually / Resume KaiUpdater Updates, Unbind / Remove Custom Source, View Release Notes, kaiHEN System Diagnostics (Read-Only) |
 | **Plus (`+`)** | Exit to `hbmenu` |
 | **Touch** *(Handheld)* | Tap a row or filter tab; tap again to open; tap dialog buttons |
 
@@ -86,7 +84,6 @@ Protected components (`kaiHEN`, `hbmenu`, `hbloader`), background plugins, `.nso
 ## Building
 
 Host tests run without Docker, and the Switch 2 NRO builds reproducibly via the pinned `Dockerfile` (`devkitpro/devkita64:20260219` + `[ounce]` `libounce`):
-
 
 Native host tests require CMake and zlib development headers. The pinned libzip source ships with the repository and builds offline. See the [ZIP dependency evaluation](docs/zip-dependency-evaluation.md) for its build and update procedure.
 
