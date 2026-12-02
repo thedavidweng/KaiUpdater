@@ -176,7 +176,8 @@ ManagedAppStatus resolve_catalog_status(const LocalInventoryItem& local, const C
 
 bool can_install_app(const ManagedAppStatus& app) {
     return app.release && app.selected_asset && !app.protected_target && !app.unauthorized_target &&
-           !app.configured_checksum_missing && (app.status == UpdateStatus::UpdateAvailable ||
+           !app.configured_checksum_missing && app.catalog_status != CatalogAppStatus::ManualUpdate &&
+           (app.status == UpdateStatus::UpdateAvailable ||
            app.status == UpdateStatus::AssetChanged || app.status == UpdateStatus::NotInstalled ||
            app.status == UpdateStatus::LocalNewer || app.status == UpdateStatus::UnknownVersion) &&
            (!app.catalog_status || (*app.catalog_status != CatalogAppStatus::SourceConfirmationRequired &&

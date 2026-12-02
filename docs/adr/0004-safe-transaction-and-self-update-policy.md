@@ -6,7 +6,7 @@
 
 ## Context
 
-Interrupting a direct write to an `.nro` on SD (`sdmc:/`) can leave a truncated or corrupted binary, and overwriting `kaiHEN`, `hbmenu.nro`, or the running `KaiUpdater.nro` can break homebrew boot or crash mid-execution.
+Interrupting a direct write to an `.nro` on SD (`sdmc:/`) can leave a truncated or corrupted binary, and overwriting `kaiHEN`, `hbmenu.nro`, or the running `kaiupdater.nro` can break homebrew boot or crash mid-execution.
 
 ## Decision
 
@@ -31,7 +31,7 @@ Interrupting a direct write to an `.nro` on SD (`sdmc:/`) can leave a truncated 
 
 ## Planned ZIP contracts and eligibility
 
-Both contracts must route through `TransactionInstaller`; there is no parallel ZIP installer.
+Both contracts route through `TransactionInstaller`. The libzip reader enumerates entries and streams data. KaiUpdater validates the archive against the applicable installation contract and controls all staging paths.
 
 - **Contract 1, Single-NRO ZIP (C9, #8, v1 scope):** The catalog specifies archive URL, size and SHA-256, exact NRO member path, extracted NRO size and SHA-256, and validated NACP and `OUN0`. Stage the archive and verify its hash; validate all entries, rejecting absolute paths, `..`, invalid UTF-8, duplicate or case-insensitive collisions, symlinks, special files, encryption, excessive entry count or uncompressed size, and Protected Paths. Extract only the declared member, verify its size, SHA-256, `NRO0`, `OUN0`, and `ASET`, then commit through the standard NRO transaction.
 - **Contract 2, Managed-Resource ZIP (C11, #9, deferred post-v1):** A reviewed Package Override must declare approved subtrees, destination mappings, required resources, user-data and config exclusions, file ownership manifests, cross-package conflict rejection, and obsolete-file cleanup. Never extract arbitrary archives onto the SD root.

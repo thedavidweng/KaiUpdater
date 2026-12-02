@@ -73,6 +73,7 @@ struct UiAppRow {
     bool from_cache = false;
     bool installed = false;
     bool local_hash_only = false;
+    bool show_target_in_list = false;
     bool can_select_asset = false;
     std::shared_ptr<const DecodedIcon> icon;
 };
@@ -87,6 +88,7 @@ enum class ModalKind {
     AssetPicker,
     Diagnostics,
     ReleaseNotes,
+    LoadingInventory,
     Progress,
     Error,
 };
@@ -131,6 +133,7 @@ struct UpdaterView {
 
 struct WorkerEvent {
     enum class Kind {
+        InventoryProgress,
         InventoryLoaded,
         CheckProgress,
         CheckFinished,
@@ -176,6 +179,7 @@ public:
     virtual void start_add_app(std::string) {}
     virtual void start_toggle_custom_channel(std::size_t) {}
     virtual void start_unbind_source(std::size_t) {}
+    virtual void start_toggle_manual_update(std::size_t) {}
     virtual void start_select_asset(std::size_t, std::string) {}
     virtual void start_release_notes(std::size_t) {}
     virtual void start_kaihen_diagnostics() {}

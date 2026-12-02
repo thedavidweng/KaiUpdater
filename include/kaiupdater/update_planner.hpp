@@ -50,6 +50,8 @@ struct ManagedAppStatus {
     std::string remote_nacp_version;
     bool has_custom_source = false;
     bool identity_conflict = false;
+    bool manual_update_by_user = false;
+    bool manual_update_by_catalog = false;
     bool auto_batch_eligible = true;
     bool explicit_install_confirmation = false;
 };
@@ -62,7 +64,7 @@ AssetMatchResult match_custom_release_assets(const RepositoryEntry& entry, std::
 ManagedAppStatus resolve_app_status(
     const LocalInventoryItem& local,
     const ReleaseFetchResult& fetch,
-    std::string_view self_nro_rel_path = "switch/KaiUpdater/KaiUpdater.nro");
+    std::string_view self_nro_rel_path = "switch/kaiupdater/kaiupdater.nro");
 
 ManagedAppStatus resolve_catalog_status(const LocalInventoryItem& local,
                                         const CatalogPackageRecord& pkg, bool fresh);

@@ -25,7 +25,7 @@ public:
     AsyncWorker(HttpClient& http,
                 std::filesystem::path sdmc_root,
                 IconDecoderFn icon_decoder = nullptr,
-                std::string self_nro_rel_path = "switch/KaiUpdater/KaiUpdater.nro",
+                std::string self_nro_rel_path = "switch/kaiupdater/kaiupdater.nro",
                 std::function<std::uint64_t()> clock_fn = nullptr);
     ~AsyncWorker() override;
 
@@ -39,6 +39,7 @@ public:
     void start_add_app(std::string input) override;
     void start_toggle_custom_channel(std::size_t index) override;
     void start_unbind_source(std::size_t index) override;
+    void start_toggle_manual_update(std::size_t index) override;
     void start_select_asset(std::size_t index, std::string name) override;
     void start_release_notes(std::size_t index) override;
     void start_kaihen_diagnostics() override;
@@ -50,7 +51,7 @@ public:
 private:
     struct Task {
         enum class Kind { LoadInventory, CheckAll, InstallIndices, BatchInstall, ResetNetwork,
-                          ConfirmSource, BindSource, RestoreUpstream, ToggleChannel, UnbindSource, SelectAsset, AddApp, ReleaseNotes, InspectKaihen };
+                          ConfirmSource, BindSource, RestoreUpstream, ToggleChannel, UnbindSource, ToggleManualUpdate, SelectAsset, AddApp, ReleaseNotes, InspectKaihen };
         Kind kind = Kind::LoadInventory;
         bool force_refresh = false;
         std::vector<std::size_t> indices{};
@@ -71,7 +72,8 @@ private:
     void handle_release_notes(std::size_t index);
     void handle_kaihen_diagnostics();
     void rebuild_inventory(bool check_custom, bool force_refresh = false,
-                           std::string_view custom_target = {}, bool force_rehash = false);
+                           std::string_view custom_target = {}, bool force_rehash = false,
+                           bool report_loading = false);
     void publish_inventory(WorkerEvent::Kind kind, bool ok, std::string text,
                            std::optional<std::size_t> focus_index = std::nullopt);
     ManagedAppStatus plan_app(const LocalInventoryItem& local, bool check_custom, bool force_refresh,

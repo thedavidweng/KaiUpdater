@@ -74,6 +74,7 @@ private:
     void refresh_rows();
     void set_filter(InventoryFilter filter);
     void open_sources_menu();
+    void request_source_keyboard(bool bind);
     void select_menu_item();
     void show_source_candidate();
     void close_modal();

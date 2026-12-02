@@ -21,7 +21,7 @@ from GPL-licensed repositories:
   - Role: Engineering baseline for `Dockerfile`, `Makefile`, artifact auditing,
     release packaging, ADRs, physical-device acceptance gates, and the
     Horizon-styled Framebuffer UI (palette, layout, and drawing primitives).
-- **`thedavidweng/wiliwili-ns2`** (`0a3b1299c9a8c6abd227d17c031c542bf2a79a0d`, GPL-3.0)
+- **`thedavidweng/wiliwili-plus`** (`0a3b1299c9a8c6abd227d17c031c542bf2a79a0d`, GPL-3.0)
   - Role: Reference for Switch 2 `socket`/`nifm` sleep-wake handling and DNS cache reset.
 - **`NaGaa95/sphaira`** (`85249671daea22b01a769efaae88c10decd023b3`, GPL-3.0)
   - Role: Reference for Switch 2 `MOD0`/`OUN0` inspection and conditional ETag caching patterns.
@@ -43,16 +43,17 @@ from GPL-licensed repositories:
   [`LICENSES/libnx-ISC.txt`](LICENSES/libnx-ISC.txt)), with bundled `mimalloc`
   under the MIT License ([`LICENSES/mimalloc-MIT.txt`](LICENSES/mimalloc-MIT.txt)).
 - **`libkaihen` (`20261127.1-1`)**: Licensed under the ISC License
-  ([`LICENSES/kaihen-ISC.txt`](LICENSES/kaihen-ISC.txt); installed in the
-  toolchain container for SDK parity, not linked by `KaiUpdater.nro`; C10 plans read-only status linkage).
+  ([`LICENSES/kaihen-ISC.txt`](LICENSES/kaihen-ISC.txt); read-only client headers `<kaihen.h>` / `kaihen/protocol.h` used for live runtime diagnostics; KaiUpdater never mutates kaiHEN).
 
 `switch-libarchive` (`3.7.2-7`, BSD-2-Clause) is installed but not linked.
-C9 will evaluate it for Single-NRO ZIP extraction and measure the static-link size.
+See the [ZIP dependency evaluation](docs/zip-dependency-evaluation.md) for the port's build and reader results.
 
 ---
 
 ## 3. Vendored Libraries
 
+- **libzip (1.12.1)** uses the BSD 3-Clause License ([`LICENSES/libzip-BSD-3-Clause.txt`](LICENSES/libzip-BSD-3-Clause.txt)).
+  KaiUpdater builds the pinned [upstream source release](https://libzip.org/download/libzip-1.12.1.tar.xz) and applies the local entry ceiling and strict consistency checks in `third_party/libzip-contract-limits.patch`.
 - **`yyjson` (`0.12.0`)**: Licensed under the MIT License
   ([`LICENSES/yyjson-MIT.txt`](LICENSES/yyjson-MIT.txt)).
   Source: <https://github.com/ibireme/yyjson> (`third_party/yyjson/`).

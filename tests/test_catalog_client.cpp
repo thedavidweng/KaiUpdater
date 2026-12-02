@@ -173,7 +173,7 @@ void test_snapshot_precedence(const std::filesystem::path& build_dir) {
     assert(client.load_best_available_snapshot());
     assert(client.snapshot_source() == CatalogSnapshotSource::Embedded);
     assert(!embedded_catalog_json_bytes().empty());
-    assert(!client.snapshot()->packages.empty() && !client.snapshot()->kaihen.releases.empty());
+    assert(!client.snapshot()->packages.empty());
     const auto baseline_epoch = client.snapshot()->generated_at_epoch;
     assert(!client.is_catalog_fresh_for_batch() && client.should_auto_refresh(0));
     assert(http.requests.empty() && std::filesystem::is_empty(temp.path));
@@ -202,18 +202,25 @@ void test_snapshot_precedence(const std::filesystem::path& build_dir) {
     assert(std::filesystem::exists(cache) && !std::filesystem::exists(temp.path / "catalog_v1.json.tmp"));
     assert(http.requests.empty());
 
-    http.responses.push_back(response(200, catalog_json(kOneHourOld, kOneHourOld)));
+    const auto newest_bytes = catalog_json(kOneHourOld, kOneHourOld, k73HoursOld);
+    http.responses.push_back(response(200, newest_bytes, kDate, "\"newest\""));
     assert(client.refresh_catalog().status == CatalogRefreshStatus::Updated);
     assert(client.load_best_available_snapshot());
     assert(client.snapshot_source() == CatalogSnapshotSource::Online);
     assert(client.is_catalog_fresh_for_batch());
     assert(http.requests.size() == 1 && http.requests[0].url == kOfficialCatalogUrl);
 
-    http.responses.push_back(response(200, catalog_json(k71HoursOld, k71HoursOld)));
+    const auto newest_meta = read_text(temp.path / "catalog_meta.json");
+    http.responses.push_back(response(200, catalog_json(k71HoursOld, k71HoursOld), kDate, "\"older\""));
     assert(client.refresh_catalog().status == CatalogRefreshStatus::ValidationFailed);
     std::uint64_t newest = 0;
     assert(parse_rfc3339_utc_epoch(kOneHourOld, newest));
     assert(client.snapshot()->generated_at_epoch == newest);
+    assert(client.is_catalog_fresh_for_batch());
+    assert(client.is_package_fresh_for_batch(client.snapshot()->packages.front()));
+    assert(!client.is_package_fresh_for_batch(client.snapshot()->packages.back()));
+    assert(read_text(cache) == newest_bytes);
+    assert(read_text(temp.path / "catalog_meta.json") == newest_meta);
 }
 
 void test_conditional_refresh(const std::filesystem::path& build_dir) {
@@ -292,12 +299,6 @@ void test_candidate_rejections(const std::filesystem::path& build_dir) {
         {"\"install_type\":\"nro\"", "\"install_type\":\"nro\",\"zip_nro\":null"},
         {"\"nacp_lang_slot\":0", "\"nacp_lang_slot\":16"},
         {"2026-11-12T17:59:59Z", "2026-11-31T17:59:59Z"},
-        {"game/main", "game/../main"},
-        {"game/main", "game/BOOTSTRAP.BIN"},
-        {"\"ro/main\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"",
-         "\"extra/main\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\""},
-        {",\n                    \"ro/main\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"", ""},
-        {"\"optional_files\":{\"hbmenu.nro\"", "\"optional_files\":{},\"body\":{\"hbmenu.nro\""},
     };
     for (const auto& [from, to] : invalid_fields) {
         auto candidate = bytes;

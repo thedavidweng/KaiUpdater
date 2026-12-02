@@ -2,7 +2,7 @@
 
 Python standard library only. Semantic checks cover every structural rule the
 JSON Schema cannot express by itself: slug/URL agreement, sort order,
-uniqueness, ZIP conditionals, host allowlists, kaiHEN fingerprints, and
+uniqueness, ZIP conditionals, host allowlists, and
 uniform eligibility.
 """
 
@@ -40,15 +40,11 @@ ASSET_HOSTS = frozenset({
 })
 CHANNELS = frozenset({"stable", "prerelease", "rolling"})
 OVERRIDE_INSTALL_TYPES = frozenset({"nro", "single_nro_zip", "managed_resource_zip"})
-KAIHEN_LAYOUTS = frozenset({"flat_legacy", "sdcard_prefixed"})
-KAIHEN_REQUIRED_CORE_BY_LAYOUT = {
-    "flat_legacy": frozenset({"game/main", "hen/main", "ro/main"}),
-    "sdcard_prefixed": frozenset({"kaihen/bin/game/main", "kaihen/bin/hen/main", "kaihen/bin/ro/main"}),
-}
 MAX_ASSET_BYTES = 536_870_912
 MIN_ZIP_NRO_BYTES = 128
 
-CATALOG_TOP_KEYS = frozenset({"schema_version", "generated_at", "packages", "kaihen"})
+CATALOG_REQUIRED_KEYS = frozenset({"schema_version", "generated_at", "packages", "kaihen"})
+CATALOG_TOP_KEYS = CATALOG_REQUIRED_KEYS | {"manual_updates"}
 PACKAGE_KEYS = frozenset({
     "package_id",
     "github_repo_id",
@@ -88,7 +84,6 @@ ASSET_KEYS = frozenset({
 ZIP_KEYS = frozenset({"member_path", "size", "sha256"})
 ALIAS_KEYS = frozenset({"normalized_title", "normalized_author"})
 KAIHEN_KEYS = frozenset({"repo_slug", "github_repo_id", "canonical_repo_url", "releases"})
-RELEASE_KEYS = frozenset({"tag", "published_at", "layout", "required_files", "optional_files"})
 SOURCE_KEYS = frozenset({
     "package_id",
     "github_repo_id",
@@ -107,6 +102,7 @@ OVERRIDE_KEYS = frozenset({
     "excluded",
     "exclusion_reason",
     "managed_resource_layout",
+    "manual_update",
 })
 FORBIDDEN_OVERRIDE_KEYS = frozenset({
     "sha256",
@@ -216,37 +212,6 @@ def _check_download_url(value: Any, path: str, errors: list[str]) -> None:
         _err(errors, path, "must not include userinfo or a fragment")
 
 
-def _reject_bootstrap(path_key: str, where: str, errors: list[str]) -> None:
-    filename = path_key.rsplit("/", 1)[-1].lower()
-    if filename == "bootstrap.bin" or "bootstrap.bin" in path_key.lower():
-        _err(errors, where, "bootstrap.bin is forbidden in kaiHEN fingerprints")
-
-
-def _check_sha_map(
-    value: Any,
-    path: str,
-    errors: list[str],
-    *,
-    non_empty: bool,
-) -> None:
-    if not isinstance(value, dict):
-        _err(errors, path, "must be an object")
-        return
-    if non_empty and not value:
-        _err(errors, path, "must contain at least one file")
-    for key, digest in value.items():
-        where = f"{path}.{key}"
-        if not isinstance(key, str):
-            _err(errors, path, "file path keys must be strings")
-            continue
-        rel = normalize_sd_rel_path(key)
-        if rel is None or rel != key or not _normalized_sd_file(key):
-            _err(errors, where, "must be a normalized SD-relative path")
-        else:
-            _reject_bootstrap(key, where, errors)
-        _check_sha256(digest, where, errors)
-
-
 def validate_schema_document(document: Any) -> list[str]:
     """Check that the committed schema document is the v1 catalog contract."""
     errors: list[str] = []
@@ -266,10 +231,10 @@ def validate_schema_document(document: Any) -> list[str]:
         return errors
     for name in (
         "CatalogPackageRecord",
+        "CatalogManualUpdate",
         "CatalogAsset",
         "ZipNro",
         "KaihenMetadata",
-        "KaihenReleaseFingerprint",
     ):
         entry = defs.get(name)
         if not isinstance(entry, dict) or entry.get("additionalProperties") is not False:
@@ -290,8 +255,8 @@ def validate_schema_document(document: Any) -> list[str]:
         if props.get("canonical_repo_url", {}).get("const") != "https://github.com/ouncebrew/kaihen":
             _err(errors, "schema.kaihen.canonical_repo_url", "must be the ouncebrew/kaihen URL")
         releases = props.get("releases", {})
-        if releases.get("maxItems") != 32:
-            _err(errors, "schema.kaihen.releases", "must be bounded to 32 items")
+        if releases.get("const") != []:
+            _err(errors, "schema.kaihen.releases", "must be an empty array")
     return errors
 
 
@@ -480,41 +445,28 @@ def _check_kaihen(value: Any, errors: list[str]) -> None:
     if obj.get("canonical_repo_url") != "https://github.com/ouncebrew/kaihen":
         _err(errors, "kaihen.canonical_repo_url", "must be https://github.com/ouncebrew/kaihen")
     releases = obj.get("releases")
-    if not isinstance(releases, list):
-        _err(errors, "kaihen.releases", "must be an array")
-        return
-    if len(releases) > 32:
-        _err(errors, "kaihen.releases", "must contain at most 32 fingerprints")
-    for index, release in enumerate(releases):
-        path = f"kaihen.releases[{index}]"
-        rel = _require_object(release, path, errors)
-        if rel is None:
-            continue
-        extra = _unknown_keys(rel, RELEASE_KEYS)
-        if extra:
-            _err(errors, path, f"unknown fields {extra}")
-        missing = sorted(RELEASE_KEYS - set(rel))
-        if missing:
-            _err(errors, path, f"missing fields {missing}")
-        tag = rel.get("tag")
-        if not isinstance(tag, str) or not tag or len(tag) > 128:
-            _err(errors, f"{path}.tag", "must be a non-empty string of at most 128 characters")
-        _check_rfc3339(rel.get("published_at"), f"{path}.published_at", errors)
-        layout = rel.get("layout")
-        if layout not in KAIHEN_LAYOUTS:
-            _err(errors, f"{path}.layout", "must be flat_legacy or sdcard_prefixed")
-        if "required_files" in rel:
-            _check_sha_map(rel["required_files"], f"{path}.required_files", errors, non_empty=True)
-            if isinstance(rel["required_files"], dict) and layout in KAIHEN_REQUIRED_CORE_BY_LAYOUT:
-                expected_keys = KAIHEN_REQUIRED_CORE_BY_LAYOUT[layout]
-                if frozenset(rel["required_files"].keys()) != expected_keys:
-                    _err(
-                        errors,
-                        f"{path}.required_files",
-                        f"must contain exact core component set {sorted(expected_keys)} for layout {layout}",
-                    )
-        if "optional_files" in rel:
-            _check_sha_map(rel["optional_files"], f"{path}.optional_files", errors, non_empty=False)
+    if releases != []:
+        _err(errors, "kaihen.releases", "must be an empty array")
+
+
+def _check_manual_update(obj: dict, path: str, errors: list[str]) -> list[str]:
+    reason = obj.get("reason")
+    if not isinstance(reason, str) or not 1 <= len(reason) <= 256 or any(ord(ch) < 32 or ord(ch) == 127 for ch in reason):
+        _err(errors, f"{path}.reason", "must be a single line of 1 to 256 characters")
+    targets = obj.get("targets")
+    if not isinstance(targets, list) or not 1 <= len(targets) <= 16:
+        _err(errors, f"{path}.targets", "must contain 1 to 16 NRO paths")
+        return []
+    keys = []
+    for target in targets:
+        if (not isinstance(target, str) or not all(SD_SEGMENT.fullmatch(segment) for segment in target.split("/")) or not is_authorized_nro_target(target) or
+            not check_repo_and_asset_eligibility("example/example", target_rel=target)[0]):
+            _err(errors, f"{path}.targets", "must contain only normalized authorized NRO paths")
+        else:
+            keys.append(target.lower())
+    if len(keys) != len(set(keys)):
+        _err(errors, f"{path}.targets", "must contain unique NRO paths")
+    return keys
 
 
 def validate_catalog(document: Any) -> list[str]:
@@ -526,7 +478,7 @@ def validate_catalog(document: Any) -> list[str]:
     extra = _unknown_keys(obj, CATALOG_TOP_KEYS)
     if extra:
         _err(errors, "catalog", f"unknown fields {extra}")
-    missing = sorted(CATALOG_TOP_KEYS - set(obj))
+    missing = sorted(CATALOG_REQUIRED_KEYS - set(obj))
     if missing:
         _err(errors, "catalog", f"missing fields {missing}")
     version = obj.get("schema_version")
@@ -549,6 +501,35 @@ def validate_catalog(document: Any) -> list[str]:
             _err(errors, "catalog.packages", "packages must be sorted by package_id")
     if "kaihen" in obj:
         _check_kaihen(obj["kaihen"], errors)
+    if "manual_updates" in obj:
+        rows = obj["manual_updates"]
+        if not isinstance(rows, list):
+            _err(errors, "catalog.manual_updates", "must be an array")
+        else:
+            repos = set()
+            repo_ids = set()
+            targets = set()
+            for index, row in enumerate(rows):
+                path = f"catalog.manual_updates[{index}]"
+                row = _require_object(row, path, errors)
+                if row is None:
+                    continue
+                if set(row) != {"repo_slug", "github_repo_id", "reason", "targets"}:
+                    _err(errors, path, "expected repo_slug, github_repo_id, reason, and targets")
+                slug, repo_id = row.get("repo_slug"), row.get("github_repo_id")
+                if (not isinstance(slug, str) or REPO_SLUG.fullmatch(slug) is None or slug.lower() in repos or
+                    not check_repo_and_asset_eligibility(slug)[0]):
+                    _err(errors, f"{path}.repo_slug", "must be a unique eligible repository")
+                else:
+                    repos.add(slug.lower())
+                if not _is_int(repo_id) or repo_id < 1 or repo_id in repo_ids:
+                    _err(errors, f"{path}.github_repo_id", "must be a unique positive repository ID")
+                else:
+                    repo_ids.add(repo_id)
+                paths = _check_manual_update(row, path, errors)
+                if targets.intersection(paths):
+                    _err(errors, f"{path}.targets", "must be unique across manual update records")
+                targets.update(paths)
     return errors
 
 
@@ -625,6 +606,12 @@ def _override_package(obj: dict[str, Any], path: str, errors: list[str]) -> None
     unknown = [key for key in extra if key not in FORBIDDEN_OVERRIDE_KEYS]
     if unknown:
         _err(errors, path, f"unknown fields {unknown}")
+    if "manual_update" in obj:
+        rule = _require_object(obj["manual_update"], f"{path}.manual_update", errors)
+        if rule is not None:
+            if set(rule) != {"reason", "targets"}:
+                _err(errors, f"{path}.manual_update", "expected reason and targets")
+            _check_manual_update(rule, f"{path}.manual_update", errors)
     if "asset_glob" in obj and (not isinstance(obj["asset_glob"], str) or not obj["asset_glob"]):
         _err(errors, f"{path}.asset_glob", "must be a non-empty string")
     if "channel" in obj and obj["channel"] not in CHANNELS:

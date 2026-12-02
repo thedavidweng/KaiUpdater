@@ -388,6 +388,10 @@ const char* catalog_app_status_label(CatalogAppStatus status) {
         return "Different build / replaced asset";
     case CatalogAppStatus::VersionOrderUnknown:
         return "Version order unknown";
+    case CatalogAppStatus::Unidentified:
+        return "Unidentified";
+    case CatalogAppStatus::ManualUpdate:
+        return "Manual update";
     case CatalogAppStatus::SourceConfirmationRequired:
         return "Source confirmation required";
     case CatalogAppStatus::UnsupportedPackageOrAsset:

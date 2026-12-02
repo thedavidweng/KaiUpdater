@@ -11,7 +11,11 @@ ARG LIBKAIHEN_VER="20261127.1-1"
 ARG LIBKAIHEN_PKG="libkaihen-20261127.1-1-any.pkg.tar.zst"
 ARG LIBKAIHEN_SHA256="8ebaed6cd88b207642907a61c31cb79268cd61a0742340f41eb3f24054c68e89"
 
+COPY third_party/libzip-1.12.1.tar.xz /tmp/libzip-1.12.1.tar.xz
+
 RUN set -euo pipefail \
+    && echo "c40062022a1963c80573d48f6070792297cecd7c6bffe3aefcac0d8b9bee8913  /tmp/libzip-1.12.1.tar.xz" | sha256sum -c - \
+    && rm /tmp/libzip-1.12.1.tar.xz \
     && apt-get update -qq \
     && apt-get install -y -qq --no-install-recommends curl ca-certificates gnupg make \
     && rm -rf /var/lib/apt/lists/* \
@@ -44,6 +48,8 @@ RUN set -euo pipefail \
     && test "$(dkp-pacman -Q switch-zlib)" = "switch-zlib 1.3.1-1" \
     && test "$(dkp-pacman -Q switch-bzip2)" = "switch-bzip2 1.0.8-1" \
     && test "$(dkp-pacman -Q switch-libjpeg-turbo)" = "switch-libjpeg-turbo 2.1.2-2" \
+    && ln -s /opt/devkitpro/portlibs/switch/bin/aarch64-none-elf-pkg-config \
+        /opt/devkitpro/portlibs/switch2/bin/aarch64-none-elf-pkg-config \
     && rm -rf /tmp/ounce-install
 
 WORKDIR /work

@@ -21,6 +21,7 @@ All KaiUpdater files on the console live under `sdmc:/config/kaiupdater/`:
 | `repos.json` | Optional legacy `v0.1.0` app list. Read only. The first launch copies entries that do not already have a binding into `custom_repos.json` and `bindings.json`, then leaves this file unchanged so the migration can be retried. |
 | `journal.json` | Active `Transaction Journal` (`schema_version = 2`) used for crash recovery on startup. `journal.json.prev` and `journal.json.tmp` are recovery sidecars, not a second journal. |
 | `tmp/` | `Staging Area` and transient backups (`tx_<tx_id>_stage.part`, `tx_<tx_id>_backup.bak`). |
+| `last-install-error.log` | Latest ZIP extraction failure. The failure dialog shows where to find this report. It records the archive hashes, expected size, failing ZIP operation and library error codes, with no download URL or credentials. Attach it when reporting a ZIP failure. |
 
 `canonical_target_rel` is the SD-relative path with no `sdmc:` prefix, for example `switch/KaiLocale/KaiLocale.nro`. Bindings, custom repositories, the catalog cache, the HTTP cache, and installation state stay in separate files so changing a fork does not drop the install record.
 
@@ -76,9 +77,10 @@ The token is only sent to `https://api.github.com/`. Use a fine-grained token wi
 | Restore Upstream Source | The binding still remembers a different original catalog package | Points the binding back at that package. No files are written under `sdmc:/kaihen/` or outside the app target. |
 | Switch Channel: Stable -> Prerelease / Prerelease -> Stable | Selected app uses a custom repository | Toggles `prerelease` in `custom_repos.json` (clearing any pinned tag when switching channels) and re-checks the repository. |
 | Unbind / Remove Custom Source | Selected app has a persisted binding or custom source | Removes the binding and custom source record without deleting the installed `.nro` on the SD card, then re-runs local identification. |
+| Update Manually / Resume KaiUpdater Updates | The focused target is eligible and the catalog allows KaiUpdater updates | Toggle the setting for this SD path while preserving its binding and installation record. Apps marked for manual updates appear in the inventory with **Manual update** and are skipped during individual and batch installs. |
 | Select Release Asset | Custom release exposes multiple eligible `.nro` or Single-NRO ZIP assets | Opens an interactive picker so you can persist the exact asset filename in `custom_repos.json`. |
 | View Release Notes | The focused app has release metadata | Fetches release notes on demand with `ETag` / `If-None-Match` caching. Offline failures degrade inside the dialog without changing update status. |
-| kaiHEN System Diagnostics (Read-Only) | Always | Displays live `libkaihen` `HenStatus` and published IPC plugins, SD release fingerprint match, `hbmenu.nro` status, and `sdmc:/kaihen/system.json` shared-library verification. |
+| kaiHEN System Diagnostics (Read-Only) | Always | Displays live `libkaihen` `HenStatus` and published IPC plugins, and `sdmc:/kaihen/system.json` shared-library verification. |
 
 Ambiguous catalog matches open Confirm Source from **A** instead. Up and Down browse every candidate URL and channel before the binding is saved. Unconfirmed, stale, and local-hash-only custom packages stay out of **Y** batch updates.
 

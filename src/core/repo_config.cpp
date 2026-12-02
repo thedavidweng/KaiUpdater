@@ -45,6 +45,21 @@ bool is_valid_repo_segment(std::string_view seg) {
 
 } // namespace
 
+std::string ascii_lower_copy(std::string_view s) {
+    return to_lower_ascii(s);
+}
+
+bool equal_ignore_ascii_case(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool is_valid_github_repo(std::string_view repo) {
     const std::size_t slash = repo.find('/');
     if (slash == std::string_view::npos || repo.find('/', slash + 1) != std::string_view::npos) {
@@ -200,6 +215,45 @@ bool has_safe_sdmc_path(const std::filesystem::path& path, const std::filesystem
     return true;
 }
 
+std::size_t count_physical_case_matches(const std::filesystem::path& sdmc_root,
+                                        std::string_view canonical_rel) {
+    const auto norm = normalize_sdmc_relative_path(canonical_rel);
+    if (!norm || norm->empty()) return 0;
+    std::vector<std::string_view> segs;
+    std::size_t pos = 0;
+    while (pos <= norm->size()) {
+        const std::size_t slash = norm->find('/', pos);
+        const auto seg = slash == std::string_view::npos
+            ? std::string_view(*norm).substr(pos)
+            : std::string_view(*norm).substr(pos, slash - pos);
+        if (!seg.empty()) segs.push_back(seg);
+        if (slash == std::string_view::npos) break;
+        pos = slash + 1;
+    }
+    if (segs.empty()) return 0;
+
+    std::size_t count = 0;
+    const auto walk = [&](const auto& self, const std::filesystem::path& dir, std::size_t depth) -> void {
+        std::error_code ec;
+        const auto dir_status = std::filesystem::symlink_status(dir, ec);
+        if (ec || !std::filesystem::is_directory(dir_status)) return;
+        for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string name = it->path().filename().string();
+            if (!equal_ignore_ascii_case(name, segs[depth])) continue;
+            std::error_code entry_ec;
+            const auto st = it->symlink_status(entry_ec);
+            if (entry_ec || std::filesystem::is_symlink(st)) continue;
+            if (depth + 1 == segs.size()) {
+                if (std::filesystem::is_regular_file(st)) ++count;
+            } else if (std::filesystem::is_directory(st)) {
+                self(self, it->path(), depth + 1);
+            }
+        }
+    };
+    walk(walk, sdmc_root, 0);
+    return count;
+}
+
 bool is_protected_path(std::string_view raw_or_rel_path, std::string_view self_nro_rel_path) {
     const auto rel_opt = normalize_sdmc_relative_path(raw_or_rel_path);
     if (!rel_opt.has_value()) {
@@ -217,6 +271,7 @@ bool is_protected_path(std::string_view raw_or_rel_path, std::string_view self_n
         "hbmenu.nro",
         "switch/hbmenu.nro",
         "switch/kaihen",
+        "switch/kaiupdater/kaiupdater.nro",
         "switch/tmp",
         "config/kaiupdater",
     };
@@ -227,7 +282,8 @@ bool is_protected_path(std::string_view raw_or_rel_path, std::string_view self_n
         }
     }
 
-    const std::string self_lower = to_lower_ascii(self_nro_rel_path);
+    const auto self_norm = normalize_sdmc_relative_path(self_nro_rel_path);
+    const std::string self_lower = to_lower_ascii(self_norm ? std::string_view(*self_norm) : self_nro_rel_path);
     if (!self_lower.empty() && lower == self_lower) {
         return true;
     }

@@ -1,15 +1,15 @@
 #include "kaiupdater/kaihen_diagnostics.hpp"
 
 #include <algorithm>
-#include <map>
 #include <memory>
+#include <optional>
 #include <set>
+#include <string_view>
 #include <utility>
 
 #include "kaiupdater/fs_utils.hpp"
 #include "kaiupdater/repo_config.hpp"
 #include "kaiupdater/sha256.hpp"
-#include "kaiupdater/version.hpp"
 #include "yyjson.h"
 
 namespace kaiupdater {
@@ -18,18 +18,6 @@ namespace {
 constexpr std::size_t kMaxSystemJsonBytes = 256u * 1024u;
 constexpr std::size_t kMaxSystemJsonComponents = 32;
 constexpr std::size_t kMaxSystemJsonFiles = 128;
-
-constexpr std::string_view kPrefixedCorePaths[] = {
-    "kaihen/bin/game/main",
-    "kaihen/bin/hen/main",
-    "kaihen/bin/ro/main",
-};
-
-constexpr std::string_view kFlatLegacyCorePaths[] = {
-    "game/main",
-    "hen/main",
-    "ro/main",
-};
 
 char ascii_lower(char ch) {
     return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + ('a' - 'A')) : ch;
@@ -71,25 +59,6 @@ bool has_control_char(std::string_view text) {
     return std::ranges::any_of(text, [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
 }
 
-std::span<const std::string_view> core_paths_for_layout(KaihenLayout layout) {
-    if (layout == KaihenLayout::SdcardPrefixed) {
-        return std::span<const std::string_view>(kPrefixedCorePaths);
-    }
-    return std::span<const std::string_view>(kFlatLegacyCorePaths);
-}
-
-bool has_complete_core_set(const KaihenReleaseFingerprint& release) {
-    const auto expected = core_paths_for_layout(release.layout);
-    if (release.required_files.size() != expected.size()) return false;
-    for (const auto path : expected) {
-        const auto it = release.required_files.find(std::string(path));
-        if (it == release.required_files.end() || mentions_bootstrap(it->first) || !valid_hex64(it->second)) {
-            return false;
-        }
-    }
-    return true;
-}
-
 std::vector<std::string> sorted_regular_names(const std::filesystem::path& dir) {
     std::vector<std::string> names;
     std::error_code ec;
@@ -103,100 +72,6 @@ std::vector<std::string> sorted_regular_names(const std::filesystem::path& dir) 
     }
     std::ranges::sort(names);
     return names;
-}
-
-class DigestCache {
-public:
-    explicit DigestCache(std::filesystem::path root) : root_(std::move(root)) {}
-
-    const std::string* get(std::string_view rel) {
-        const auto inserted = cache_.try_emplace(std::string(rel), std::nullopt);
-        auto& slot = inserted.first->second;
-        if (!inserted.second) return slot ? &*slot : nullptr;
-        if (mentions_bootstrap(rel)) return nullptr;
-
-        const auto path = resolve_sdmc_path(rel, root_);
-        if (!has_safe_sdmc_path(path, root_) || !regular_non_symlink_file(path)) return nullptr;
-        std::string hex;
-        std::string error;
-        if (!sha256_file(path, hex, error)) return nullptr;
-        slot = std::move(hex);
-        return &*slot;
-    }
-
-private:
-    std::filesystem::path root_;
-    std::map<std::string, std::optional<std::string>> cache_;
-};
-
-bool required_match(const KaihenReleaseFingerprint& release, DigestCache& cache) {
-    if (!has_complete_core_set(release)) return false;
-    for (const auto& [rel, expected] : release.required_files) {
-        const auto* actual = cache.get(rel);
-        if (actual == nullptr || !hex_equal(*actual, expected)) return false;
-    }
-    return true;
-}
-
-std::string present_hbmenu(DigestCache& cache) {
-    if (cache.get("hbmenu.nro") != nullptr) return "hbmenu.nro";
-    if (cache.get("switch/hbmenu.nro") != nullptr) return "switch/hbmenu.nro";
-    return {};
-}
-
-void set_hbmenu_provenance(KaihenSdDiagnostics& out,
-                           DigestCache& cache,
-                           const KaihenMetadata& meta) {
-    out.hbmenu_matched_tags.clear();
-    const auto rel = present_hbmenu(cache);
-    if (rel.empty()) {
-        out.hbmenu_status = HbmenuStatus::Missing;
-        out.hbmenu_rel_path.clear();
-        return;
-    }
-    out.hbmenu_rel_path = rel;
-    if (rel == "hbmenu.nro") {
-        const auto* actual = cache.get(rel);
-        if (actual != nullptr) {
-            for (const auto& release : meta.releases) {
-                const auto it = release.optional_files.find("hbmenu.nro");
-                if (it != release.optional_files.end() && valid_hex64(it->second) &&
-                    hex_equal(*actual, it->second)) {
-                    out.hbmenu_matched_tags.push_back(release.tag);
-                }
-            }
-            if (!out.hbmenu_matched_tags.empty()) {
-                out.hbmenu_status = HbmenuStatus::OfficialMatch;
-                return;
-            }
-        }
-    }
-    out.hbmenu_status = HbmenuStatus::CustomOrReplaced;
-}
-
-void set_upstream(KaihenSdDiagnostics& out, const std::vector<const KaihenReleaseFingerprint*>& valid_releases) {
-    if (valid_releases.empty()) {
-        out.upstream_comparison = KaihenUpstreamComparison::Unknown;
-        return;
-    }
-    out.latest_upstream_tag = valid_releases.front()->tag;
-    if (out.matched_tags.empty()) {
-        out.upstream_comparison = KaihenUpstreamComparison::Unknown;
-        return;
-    }
-    if (out.fingerprint_verdict == SdFingerprintVerdict::Ambiguous &&
-        std::ranges::find(out.matched_tags, out.latest_upstream_tag) != out.matched_tags.end()) {
-        out.upstream_comparison = KaihenUpstreamComparison::AmbiguousIncludesLatest;
-        return;
-    }
-    const auto cmp = compare_versions(out.matched_tags.front(), out.latest_upstream_tag);
-    if (out.fingerprint_verdict == SdFingerprintVerdict::Matched && cmp == VersionComparison::Equal) {
-        out.upstream_comparison = KaihenUpstreamComparison::UpToDate;
-    } else if (cmp == VersionComparison::RemoteNewer) {
-        out.upstream_comparison = KaihenUpstreamComparison::NewerUpstreamAvailable;
-    } else {
-        out.upstream_comparison = KaihenUpstreamComparison::Unknown;
-    }
 }
 
 bool safe_kaihen_lib_rel(std::string_view raw, std::string& out_rel) {
@@ -396,36 +271,6 @@ void inspect_system_json(KaihenSdDiagnostics& out, const std::filesystem::path& 
     }
 }
 
-const char* verdict_label(SdFingerprintVerdict verdict) {
-    switch (verdict) {
-    case SdFingerprintVerdict::Missing: return "missing";
-    case SdFingerprintVerdict::Mixed: return "mixed";
-    case SdFingerprintVerdict::Unknown: return "unknown";
-    case SdFingerprintVerdict::Matched: return "matched";
-    case SdFingerprintVerdict::Ambiguous: return "ambiguous";
-    }
-    return "unknown";
-}
-
-const char* hbmenu_label(HbmenuStatus status) {
-    switch (status) {
-    case HbmenuStatus::Missing: return "missing";
-    case HbmenuStatus::OfficialMatch: return "official match";
-    case HbmenuStatus::CustomOrReplaced: return "custom or replaced";
-    }
-    return "unknown";
-}
-
-const char* upstream_label(KaihenUpstreamComparison comparison) {
-    switch (comparison) {
-    case KaihenUpstreamComparison::UpToDate: return "up to date";
-    case KaihenUpstreamComparison::AmbiguousIncludesLatest: return "ambiguous, includes latest";
-    case KaihenUpstreamComparison::NewerUpstreamAvailable: return "newer upstream available";
-    case KaihenUpstreamComparison::Unknown: return "unknown";
-    }
-    return "unknown";
-}
-
 const char* system_json_label(SystemJsonStatus status) {
     switch (status) {
     case SystemJsonStatus::Unverified: return "unverified";
@@ -447,39 +292,6 @@ std::string join_delim(const std::vector<std::string>& items, std::string_view d
 }
 
 } // namespace
-
-std::string KaihenDiagnosticsReport::format_matched_release_summary() const {
-    if (!sd.inspected && sd.matched_tags.empty() && !sd.detected_layout) {
-        return "kaiHEN core: verifying SD installation...";
-    }
-    std::string text = "kaiHEN core: ";
-    text += verdict_label(sd.fingerprint_verdict);
-    if (!sd.matched_tags.empty()) {
-        text += " (" + join_delim(sd.matched_tags, " / ") + ")";
-    } else if (!sd.core_state_detail.empty()) {
-        text += " (" + sd.core_state_detail + ")";
-    }
-    if (sd.detected_layout) {
-        text += *sd.detected_layout == KaihenLayout::SdcardPrefixed
-            ? "\nLayout: sdcard_prefixed" : "\nLayout: flat_legacy";
-    }
-    text += "\nhbmenu.nro: ";
-    text += hbmenu_label(sd.hbmenu_status);
-    if (!sd.hbmenu_rel_path.empty()) {
-        text += " (" + sd.hbmenu_rel_path;
-        if (!sd.hbmenu_matched_tags.empty()) {
-            text += ", release " + join_delim(sd.hbmenu_matched_tags, " / ");
-        }
-        text += ")";
-    }
-    text += "\nUpstream: ";
-    text += upstream_label(sd.upstream_comparison);
-    if (!sd.latest_upstream_tag.empty()) {
-        text += " (latest " + sd.latest_upstream_tag + ")";
-    }
-    text += ".";
-    return text;
-}
 
 std::string KaihenDiagnosticsReport::format_runtime_summary() const {
     if (!runtime.queried) return "kaiHEN runtime: not queried.";
@@ -513,7 +325,7 @@ std::string KaihenDiagnosticsReport::format_system_json_summary() const {
     std::string text = "sdmc:/kaihen/system.json: ";
     text += system_json_label(sd.system_json_status);
     if (!sd.system_json_version.empty()) {
-        text += " (version " + sd.system_json_version + ")";
+        text += " (manifest version " + sd.system_json_version + ")";
     }
     text += ".";
     if (!sd.declared_components.empty()) {
@@ -545,126 +357,13 @@ std::string KaihenDiagnosticsReport::format_system_json_summary() const {
     return text;
 }
 
-KaihenSdDiagnostics inspect_kaihen_sd_diagnostics(const KaihenMetadata& kaihen_meta,
-                                                  const std::filesystem::path& sdmc_root) {
+KaihenSdDiagnostics inspect_kaihen_sd_diagnostics(const std::filesystem::path& sdmc_root) {
     KaihenSdDiagnostics out;
     out.inspected = true;
-    DigestCache cache(sdmc_root);
 
     out.present_lib_files = sorted_regular_names(sdmc_root / "kaihen" / "lib");
     out.present_plugin_files = sorted_regular_names(sdmc_root / "kaihen" / "plugins");
     inspect_system_json(out, sdmc_root);
-    set_hbmenu_provenance(out, cache, kaihen_meta);
-
-    std::vector<const KaihenReleaseFingerprint*> valid_releases;
-    for (const auto& release : kaihen_meta.releases) {
-        if (has_complete_core_set(release)) valid_releases.push_back(&release);
-    }
-    if (!valid_releases.empty()) {
-        out.latest_upstream_tag = valid_releases.front()->tag;
-    }
-
-    std::size_t prefixed_present = 0;
-    std::vector<std::string> prefixed_missing;
-    for (const auto rel : kPrefixedCorePaths) {
-        if (cache.get(rel) != nullptr) ++prefixed_present;
-        else prefixed_missing.emplace_back(rel);
-    }
-
-    std::size_t legacy_present = 0;
-    std::vector<std::string> legacy_missing;
-    for (const auto rel : kFlatLegacyCorePaths) {
-        if (cache.get(rel) != nullptr) ++legacy_present;
-        else legacy_missing.emplace_back(rel);
-    }
-
-    if (prefixed_present > 0 && legacy_present > 0) {
-        out.fingerprint_verdict = SdFingerprintVerdict::Mixed;
-        out.core_state_detail = "both sdcard_prefixed and flat_legacy core files exist on SD";
-        set_upstream(out, valid_releases);
-        return out;
-    }
-
-    if (prefixed_present == 0 && legacy_present == 0) {
-        if (directory_exists(sdmc_root / "kaihen" / "bin")) {
-            out.detected_layout = KaihenLayout::SdcardPrefixed;
-        }
-        out.fingerprint_verdict = SdFingerprintVerdict::Missing;
-        return out;
-    }
-
-    const bool use_prefixed = prefixed_present > 0;
-    out.detected_layout = use_prefixed ? KaihenLayout::SdcardPrefixed : KaihenLayout::FlatLegacy;
-    const std::size_t present_count = use_prefixed ? prefixed_present : legacy_present;
-    const auto expected_paths = core_paths_for_layout(*out.detected_layout);
-
-    if (present_count < expected_paths.size()) {
-        out.missing_core_files = use_prefixed ? std::move(prefixed_missing) : std::move(legacy_missing);
-        out.fingerprint_verdict = SdFingerprintVerdict::Missing;
-        out.core_state_detail = "missing required core components: " + join_delim(out.missing_core_files, ", ");
-        return out;
-    }
-
-    if (valid_releases.empty()) {
-        out.fingerprint_verdict = SdFingerprintVerdict::Unknown;
-        out.core_state_detail = "catalog fingerprints unavailable";
-        return out;
-    }
-
-    std::vector<const KaihenReleaseFingerprint*> req_matches;
-    for (const auto* release : valid_releases) {
-        if (release->layout == *out.detected_layout && required_match(*release, cache)) {
-            req_matches.push_back(release);
-        }
-    }
-
-    if (req_matches.size() == 1) {
-        out.fingerprint_verdict = SdFingerprintVerdict::Matched;
-        out.matched_tags = {req_matches.front()->tag};
-        set_upstream(out, valid_releases);
-        return out;
-    }
-
-    if (req_matches.size() > 1) {
-        out.fingerprint_verdict = SdFingerprintVerdict::Ambiguous;
-        for (const auto* release : req_matches) out.matched_tags.push_back(release->tag);
-        set_upstream(out, valid_releases);
-        return out;
-    }
-
-    // All 3 required core files exist, yet no single release matched all 3 together.
-    // If every component matches at least one known release for this layout, the core
-    // installation mixes files across official releases; otherwise at least one hash is unknown.
-    bool all_components_known = true;
-    bool any_layout_release = false;
-    for (const auto rel : expected_paths) {
-        const auto* actual = cache.get(rel);
-        bool known = false;
-        for (const auto* release : valid_releases) {
-            if (release->layout != *out.detected_layout) continue;
-            any_layout_release = true;
-            const auto it = release->required_files.find(std::string(rel));
-            if (it != release->required_files.end() && actual != nullptr && hex_equal(*actual, it->second)) {
-                known = true;
-                break;
-            }
-        }
-        if (!known) {
-            all_components_known = false;
-            break;
-        }
-    }
-
-    if (any_layout_release && all_components_known) {
-        out.fingerprint_verdict = SdFingerprintVerdict::Mixed;
-        out.core_state_detail = "core components match different official releases";
-    } else {
-        out.fingerprint_verdict = SdFingerprintVerdict::Unknown;
-        out.core_state_detail = any_layout_release
-            ? "unrecognized or modified core component hash"
-            : "no catalog fingerprints for detected layout";
-    }
-    set_upstream(out, valid_releases);
     return out;
 }
 

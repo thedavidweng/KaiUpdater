@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <unordered_set>
 #include <utility>
 
 #include "kaiupdater/ui_layout.hpp"
@@ -14,6 +15,8 @@ constexpr std::string_view kDiagnosticsMenuItem = "kaiHEN System Diagnostics (Re
 constexpr std::string_view kNotesMenuItem = "View Release Notes";
 constexpr std::string_view kAssetMenuItem = "Select Release Asset";
 constexpr std::string_view kUnbindMenuItem = "Unbind / Remove Custom Source";
+constexpr std::string_view kSetManualUpdate = "Update Manually";
+constexpr std::string_view kResumeManagedUpdates = "Resume KaiUpdater Updates";
 constexpr std::string_view kChannelMenuPrefix = "Switch Channel: ";
 
 struct ScopedTeardowns {
@@ -68,7 +71,9 @@ UpdaterController::UpdaterController(WorkerBackend& worker,
     view_.viewport_h = viewport_h;
     view_.dark_theme = dark_theme;
     view_.network_connected = network_connected;
-    view_.banner = "Loading local inventory...";
+    view_.modal = ModalKind::LoadingInventory;
+    view_.modal_title = "Loading apps";
+    view_.modal_body = "Scanning the SD card";
     view_.busy = true;
     const UiLayout layout = compute_ui_layout(viewport_w, viewport_h);
     view_.visible_rows = layout.visible_rows;
@@ -113,6 +118,12 @@ void UpdaterController::refresh_rows() {
     view_.update_count = 0;
     view_.rows.clear();
     row_indices_.clear();
+    std::unordered_set<std::string_view> seen_names;
+    std::unordered_set<std::string_view> repeated_names;
+    for (const auto& app : raw_apps_) {
+        const auto& name = app.local.entry.name;
+        if (!seen_names.insert(name).second) repeated_names.insert(name);
+    }
     for (std::size_t i = 0; i < raw_apps_.size(); ++i) {
         const auto& app = raw_apps_[i];
         const bool update = app.status == UpdateStatus::UpdateAvailable;
@@ -121,13 +132,16 @@ void UpdaterController::refresh_rows() {
         switch (view_.active_filter) {
         case InventoryFilter::Updates: visible = update; break;
         case InventoryFilter::UpToDate: visible = app.status == UpdateStatus::UpToDate; break;
-        case InventoryFilter::Unidentified: visible = !app.binding || app.identity_conflict || !app.binding->confirmed ||
-            (app.local.installed && !app.local.nro.valid_nacp); break;
+        case InventoryFilter::Unidentified:
+            visible = !app.manual_update_by_catalog && (!app.binding || app.identity_conflict || !app.binding->confirmed ||
+                (app.local.installed && !app.local.nro.valid_nacp));
+            break;
         default: break;
         }
         if (visible) {
             if (app.local.entry.id == selected_id) view_.selected = view_.rows.size();
             view_.rows.push_back(to_ui_row(app, i < icons_.size() ? icons_[i] : nullptr));
+            view_.rows.back().show_target_in_list = repeated_names.contains(app.local.entry.name);
             row_indices_.push_back(i);
         }
     }
@@ -161,7 +175,16 @@ bool UpdaterController::handle_worker_events() {
             if (view_.modal == ModalKind::Diagnostics) render_diagnostics_modal();
         }
         switch (ev.kind) {
+        case WorkerEvent::Kind::InventoryProgress:
+            if (view_.modal == ModalKind::LoadingInventory) {
+                view_.progress_step = ev.index;
+                view_.progress_steps = ev.total_count;
+                view_.modal_body = ev.text;
+            }
+            break;
+
         case WorkerEvent::Kind::InventoryLoaded:
+            if (view_.modal == ModalKind::LoadingInventory) close_modal();
             view_.busy = false;
             view_.recovery_required = ev.recovery_required;
             if (!ev.rate_limit_label.empty()) {
@@ -339,6 +362,9 @@ void UpdaterController::open_sources_menu() {
             }
             if (app.binding || app.has_custom_source) view_.menu_items.emplace_back(kUnbindMenuItem);
             if (!app.candidate_assets.empty()) view_.menu_items.emplace_back(kAssetMenuItem);
+            if (!app.manual_update_by_catalog) {
+                view_.menu_items.emplace_back(app.manual_update_by_user ? kResumeManagedUpdates : kSetManualUpdate);
+            }
         }
         if (app.release) view_.menu_items.emplace_back(kNotesMenuItem);
     }
@@ -361,6 +387,9 @@ void UpdaterController::select_menu_item() {
         open_notes_modal();
     } else if (item == kAssetMenuItem) {
         open_asset_picker(row_indices_[view_.selected]);
+    } else if (item == kSetManualUpdate || item == kResumeManagedUpdates) {
+        view_.busy = true;
+        worker_.start_toggle_manual_update(row_indices_[view_.selected]);
     } else if (item == "Restore Upstream Source" || item == kUnbindMenuItem || item.starts_with(kChannelMenuPrefix)) {
         view_.busy = true;
         const auto index = row_indices_[view_.selected];
@@ -368,12 +397,15 @@ void UpdaterController::select_menu_item() {
         else if (item.starts_with(kChannelMenuPrefix)) worker_.start_toggle_custom_channel(index);
         else worker_.start_restore_upstream(index);
     } else {
-        const bool bind = item == "Bind / Switch Source for Selected App";
-        keyboard_bind_index_ = bind ? std::optional(row_indices_[view_.selected]) : std::nullopt;
-        keyboard_request_ = SwkbdRequest{bind ? "Bind / Switch Source" : "Add App from GitHub URL",
-                                        "Enter owner/repo or a GitHub release URL",
-                                        bind ? view_.rows[view_.selected].repo : ""};
+        request_source_keyboard(item == "Bind / Switch Source for Selected App");
     }
+}
+
+void UpdaterController::request_source_keyboard(bool bind) {
+    keyboard_bind_index_ = bind ? std::optional(row_indices_[view_.selected]) : std::nullopt;
+    keyboard_request_ = SwkbdRequest{bind ? "Bind / Switch Source" : "Add App from GitHub URL",
+                                     "Enter owner/repo or a GitHub release URL",
+                                     bind ? view_.rows[view_.selected].repo : "https://github.com/"};
 }
 
 void UpdaterController::render_diagnostics_modal() {
@@ -381,7 +413,6 @@ void UpdaterController::render_diagnostics_modal() {
     view_.modal = ModalKind::Diagnostics;
     view_.modal_title = kDiagnosticsMenuItem;
     view_.modal_body = "# Live libkaihen Runtime\n" + report.format_runtime_summary() +
-        "\n\n# Installed SD kaiHEN Release\n" + report.format_matched_release_summary() +
         "\n\n# Shared Libraries\n" + report.format_system_json_summary() +
         "\n\nRead-only diagnostic: KaiUpdater never modifies kaiHEN, hbmenu, plugins, or bootstrap.bin.";
 }
@@ -462,6 +493,10 @@ void UpdaterController::open_primary_action() {
     const auto index = row_indices_[view_.selected];
     const auto& app = raw_apps_[index];
     const auto& row = view_.rows[view_.selected];
+    if (app.catalog_status == CatalogAppStatus::Unidentified) {
+        request_source_keyboard(true);
+        return;
+    }
     if (app.catalog_status == CatalogAppStatus::SourceConfirmationRequired && !app.catalog_candidates.empty()) {
         pending_action_ = PendingAction::ConfirmSource;
         pending_indices_ = {index};
@@ -536,7 +571,8 @@ void UpdaterController::open_batch_confirm() {
         if (std::binary_search(indices.begin(), indices.end(), i)) continue;
         const auto& app = raw_apps_[i];
         std::string reason = app_status_label(app);
-        if (app.binding && app.binding->source_switched_pending_install) reason = "Source replacement requires confirmation";
+        if (app.catalog_status == CatalogAppStatus::ManualUpdate) reason = app.status_detail.substr(0, app.status_detail.find('\n'));
+        else if (app.binding && app.binding->source_switched_pending_install) reason = "Source replacement requires confirmation";
         else if (app.status == UpdateStatus::NotInstalled) reason = "Separate installation required";
         else if (app.status == UpdateStatus::UpdateAvailable) {
             if (app.catalog_status == CatalogAppStatus::StaleMetadata) reason = "Stale metadata";
@@ -665,6 +701,7 @@ bool UpdaterController::step(const InputSnapshot& input, bool& out_exit_requeste
     prev_touch_ = input.touch.active;
 
     if (view_.modal != ModalKind::None) {
+        if (view_.modal == ModalKind::LoadingInventory) return dirty;
         if (view_.modal == ModalKind::Progress) {
             if (b_down) {
                 worker_.request_cancel();
@@ -897,8 +934,8 @@ ShellOutcome AppShell::run() {
                                  platform_.viewport_height(),
                                  platform_.read_dark_theme(),
                                  network_ok && platform_.is_network_connected());
-    controller.set_kaihen_runtime(platform_.query_kaihen_runtime());
     platform_.render(controller.view());
+    controller.set_kaihen_runtime(platform_.query_kaihen_runtime());
 
     for (;;) {
         const InputSnapshot snap = platform_.poll_frame();

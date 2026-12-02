@@ -228,6 +228,50 @@ bool parse_asset(const CatalogFields& fields, CatalogAsset& asset) {
     return true;
 }
 
+bool parse_manual_updates(yyjson_val* array, std::vector<CatalogManualUpdate>& out, std::string& error) {
+    if (!array) return true;
+    if (!yyjson_is_arr(array)) {
+        error = "catalog.manual_updates: expected an array";
+        return false;
+    }
+    std::unordered_set<std::string> repos;
+    std::unordered_set<std::uint64_t> repo_ids;
+    std::unordered_set<std::string> targets;
+    std::size_t i, count;
+    yyjson_val* row;
+    yyjson_arr_foreach(array, i, count, row) {
+        CatalogManualUpdate record;
+        const CatalogFields fields(row, "catalog.manual_updates[" + std::to_string(i) + "].", error);
+        if (!fields.closed({"repo_slug", "github_repo_id", "targets", "reason"}) ||
+            !fields.string("repo_slug", record.repo_slug, 1) ||
+            !fields.number("github_repo_id", record.github_repo_id, 1) ||
+            !fields.string("reason", record.reason, 1, 256)) return false;
+        if (!is_eligible_repo(record.repo_slug) || !repos.insert(lower_ascii(record.repo_slug)).second ||
+            !repo_ids.insert(record.github_repo_id).second) {
+            return fields.reject("repo_slug", "expected a unique eligible repository");
+        }
+        if (std::ranges::any_of(record.reason, control_char)) {
+            return fields.reject("reason", "expected a single line");
+        }
+        auto* paths = fields.get("targets");
+        if (!yyjson_is_arr(paths) || yyjson_arr_size(paths) == 0 || yyjson_arr_size(paths) > 16) {
+            return fields.reject("targets", "expected 1 to 16 NRO paths");
+        }
+        std::size_t j, path_count;
+        yyjson_val* item;
+        yyjson_arr_foreach(paths, j, path_count, item) {
+            const auto target = json_string(item);
+            if (!normalized_path(target, 128) || !is_authorized_v1_nro_target(target) ||
+                !is_eligible_component(target) || !targets.insert(lower_ascii(target)).second) {
+                return fields.reject("targets", "expected unique normalized SD NRO paths");
+            }
+            record.targets.emplace_back(target);
+        }
+        out.push_back(std::move(record));
+    }
+    return true;
+}
+
 bool parse_package(yyjson_val* object, const std::string& path,
                    CatalogPackageRecord& package, std::string& error) {
     const CatalogFields fields(object, path, error);
@@ -320,82 +364,6 @@ bool parse_package(yyjson_val* object, const std::string& path,
            zip_fields.reject("member_path", "expected an eligible archive-relative NRO path");
 }
 
-bool parse_fingerprint_files(const CatalogFields& release, const char* field,
-                             std::map<std::string, std::string>& files, bool non_empty) {
-    auto* object = release.get(field);
-    if (!yyjson_is_obj(object) || (non_empty && yyjson_obj_size(object) == 0)) {
-        return release.reject(field, non_empty
-            ? "expected a non-empty path-to-SHA-256 map"
-            : "expected a path-to-SHA-256 map");
-    }
-    std::size_t index, count;
-    yyjson_val *key, *value;
-    yyjson_obj_foreach(object, index, count, key, value) {
-        const auto path = json_string(key);
-        const auto digest = json_string(value);
-        if (!normalized_path(path, 128) || lower_ascii(path).find("bootstrap.bin") != std::string::npos ||
-            !sha256_valid(digest) || !files.try_emplace(std::string(path), digest).second) {
-            return release.reject(field, "invalid or duplicate fingerprint path or digest");
-        }
-    }
-    return true;
-}
-
-bool complete_kaihen_core_files(KaihenLayout layout, const std::map<std::string, std::string>& files) {
-    constexpr std::string_view prefixed[] = {
-        "kaihen/bin/game/main", "kaihen/bin/hen/main", "kaihen/bin/ro/main",
-    };
-    constexpr std::string_view legacy[] = {"game/main", "hen/main", "ro/main"};
-    const auto expected = layout == KaihenLayout::SdcardPrefixed
-        ? std::span<const std::string_view>(prefixed)
-        : std::span<const std::string_view>(legacy);
-    if (files.size() != expected.size()) return false;
-    for (const auto path : expected) {
-        if (!files.contains(std::string(path))) return false;
-    }
-    return true;
-}
-
-bool parse_kaihen(yyjson_val* object, KaihenMetadata& kaihen, std::string& error) {
-    const CatalogFields fields(object, "kaihen.", error);
-    if (!fields.closed({"repo_slug", "github_repo_id", "canonical_repo_url", "releases"}) ||
-        !fields.string("repo_slug", kaihen.repo_slug) ||
-        !fields.number("github_repo_id", kaihen.github_repo_id, 1) ||
-        !fields.string("canonical_repo_url", kaihen.canonical_repo_url)) {
-        return false;
-    }
-    if (kaihen.repo_slug != "ouncebrew/kaihen" ||
-        kaihen.canonical_repo_url != "https://github.com/ouncebrew/kaihen") {
-        return fields.reject("repo_slug / canonical_repo_url", "expected the official kaiHEN repository");
-    }
-    auto* releases = fields.get("releases");
-    if (!yyjson_is_arr(releases) || yyjson_arr_size(releases) > 32) {
-        return fields.reject("releases", "expected at most 32 release fingerprints");
-    }
-    std::size_t index, count;
-    yyjson_val* item;
-    yyjson_arr_foreach(releases, index, count, item) {
-        const CatalogFields release(item, "kaihen.releases[" + std::to_string(index) + "].", error);
-        KaihenReleaseFingerprint fingerprint;
-        if (!release.closed({"tag", "published_at", "layout", "required_files", "optional_files"}) ||
-            !release.string("tag", fingerprint.tag, 1, 128) ||
-            !release.timestamp("published_at", fingerprint.published_at_epoch) ||
-            !parse_fingerprint_files(release, "required_files", fingerprint.required_files, true) ||
-            !parse_fingerprint_files(release, "optional_files", fingerprint.optional_files, false)) {
-            return false;
-        }
-        const auto layout = json_string(release.get("layout"));
-        if (layout == "flat_legacy") fingerprint.layout = KaihenLayout::FlatLegacy;
-        else if (layout == "sdcard_prefixed") fingerprint.layout = KaihenLayout::SdcardPrefixed;
-        else return release.reject("layout", "expected flat_legacy or sdcard_prefixed");
-        if (!complete_kaihen_core_files(fingerprint.layout, fingerprint.required_files)) {
-            return release.reject("required_files", "expected complete core component set (ro, hen, game) for layout");
-        }
-        kaihen.releases.push_back(std::move(fingerprint));
-    }
-    return true;
-}
-
 } // namespace
 
 std::string_view embedded_catalog_json_bytes() {
@@ -441,7 +409,7 @@ bool parse_and_validate_catalog_json(std::string_view json, CatalogSnapshot& out
     if (!fields.number("schema_version", candidate.schema_version, 1, 1)) {
         return fields.reject("schema_version", "unsupported catalog version, expected integer 1");
     }
-    if (!fields.closed({"schema_version", "generated_at", "packages", "kaihen"}) ||
+    if (!fields.closed({"schema_version", "generated_at", "packages", "kaihen", "manual_updates"}) ||
         !fields.timestamp("generated_at", candidate.generated_at_epoch)) {
         return false;
     }
@@ -456,10 +424,25 @@ bool parse_and_validate_catalog_json(std::string_view json, CatalogSnapshot& out
         if (!ids.insert(package.package_id).second) return fields.reject("packages", "duplicate package_id");
         candidate.packages.push_back(std::move(package));
     }
-    if (!parse_kaihen(fields.get("kaihen"), candidate.kaihen, out_error)) return false;
+    if (!parse_manual_updates(fields.get("manual_updates"), candidate.manual_updates, out_error)) return false;
     out_snapshot = std::move(candidate);
     out_error.clear();
     return true;
+}
+
+const CatalogManualUpdate* find_manual_update(const CatalogSnapshot* snapshot, std::string_view target,
+                                              std::string_view repo, std::uint64_t repo_id) {
+    if (!snapshot) return nullptr;
+    const auto repo_key = lower_ascii(repo);
+    const auto target_key = lower_ascii(target);
+    const auto match = std::ranges::find_if(snapshot->manual_updates, [&](const auto& record) {
+        return (repo_id != 0 && repo_id == record.github_repo_id) ||
+            (!repo_key.empty() && repo_key == lower_ascii(record.repo_slug)) ||
+            (!target_key.empty() && std::ranges::any_of(record.targets, [&](const auto& path) {
+                return target_key == lower_ascii(path);
+            }));
+    });
+    return match == snapshot->manual_updates.end() ? nullptr : &*match;
 }
 
 namespace {
@@ -608,6 +591,13 @@ CatalogRefreshResult CatalogClient::refresh_catalog(const std::atomic<bool>* can
         return {CatalogRefreshStatus::HttpError, "Unexpected catalog HTTP status " + std::to_string(response.status_code)};
     }
 
+    const auto server_date = parse_http_date_epoch(response.header_value("Date"));
+    const auto sync_clock = [&] {
+        if (server_date && snapshot_ && (*server_date >= snapshot_->generated_at_epoch ||
+                snapshot_->generated_at_epoch - *server_date <= kMaxClockSkewToleranceSec)) {
+            clock_sync_ = ClockSync{*server_date, monotonic_clock_()};
+        }
+    };
     if (updated) {
         CatalogSnapshot candidate;
         std::string error;
@@ -618,6 +608,7 @@ CatalogRefreshResult CatalogClient::refresh_catalog(const std::atomic<bool>* can
             return {CatalogRefreshStatus::ValidationFailed, std::move(error)};
         }
         if (snapshot_ && candidate.generated_at_epoch < snapshot_->generated_at_epoch) {
+            sync_clock();
             return {CatalogRefreshStatus::ValidationFailed, "Online catalog is older than the active snapshot"};
         }
         snapshot_ = std::move(candidate);
@@ -626,11 +617,7 @@ CatalogRefreshResult CatalogClient::refresh_catalog(const std::atomic<bool>* can
         etag_.clear();
     }
 
-    const auto server_date = parse_http_date_epoch(response.header_value("Date"));
-    if (server_date && (*server_date >= snapshot_->generated_at_epoch ||
-                        snapshot_->generated_at_epoch - *server_date <= kMaxClockSkewToleranceSec)) {
-        clock_sync_ = ClockSync{*server_date, monotonic_clock_()};
-    }
+    sync_clock();
     auto response_etag = response.header_value("ETag");
     if (updated) {
         std::string error;

@@ -10,7 +10,7 @@ This document holds the verification status, architecture, update safety guarant
 | **NRO inspection (`make nro-inspect`)** | **Verified on host** | Shared C++ parser CLI used by the catalog generator. Host inspection is not console execution. |
 | **Switch 2 Cross-Build (`make docker-build`)** | **Verified in container** | Pinned `devkita64:20260219` + `libounce 20261127-1`; `audit-artifacts.sh` verified `OUN0 (platform=2, ver=1)`, `NACP`, embedded catalog bytes, `.debug_info`/`.symtab`, zero Switch 1/`OunceVK` linkage, and TLS policy |
 | **Horizon-styled UI screenshots** | **Rendered on host** | README screenshots come from the real `FramebufferRenderer` and `UpdaterController` compiled on macOS with sample data and the bundled Noto Sans font; on-console appearance with `pl:u` shared fonts is part of `Gate G1` |
-| **Physical Switch 2 Hardware (`Gate G1 / G2` / Post-v1)** | **Not yet tested** | Every row in [`docs/device-acceptance.md`](device-acceptance.md) stays `not tested`. Host tests, sanitizers, `nro-inspect`, Python checks, and Docker cross-compilation do **not** prove runtime compatibility. |
+| **Physical Switch 2 Hardware (`Gate G1 / G2` / Post-v1)** | **Partial G1 and G2 evidence** | The CI candidate launched and showed 19 installed NROs with their NACP metadata. Disposable KaiDump (direct NRO) and Akira (Single-NRO ZIP) updates passed with verified SD readback. See [`docs/device-acceptance.md`](device-acceptance.md) for build provenance and outstanding checks. |
 
 ## Architecture
 
@@ -37,7 +37,7 @@ C1-C10 and C12 are in the client. C11 (Contract 2 Managed-Resource ZIP, `#9`) an
 |  - VersionResolver: NACP ordering, SemVer, dotted, calendar       |
 |  - GitHubClient: custom repos, Add App, on-demand Release Notes   |
 |  - TransactionInstaller + switch-zlib Contract 1 Single-NRO ZIP   |
-|  - kaiHEN diagnostics: HenStatus, SD fingerprint, system.json     |
+|  - kaiHEN diagnostics: HenStatus, system.json verification        |
 +-------------------------------------------------------------------+
 ```
 
@@ -55,7 +55,7 @@ Key decisions are recorded in [`docs/adr/`](adr/):
 3. **Bindings and migration.** `bindings.json`, `custom_repos.json`, and `state.json` v2 are keyed by `canonical_target_rel`. Legacy `repos.json` is copied forward without deleting the original. Legacy `state.json` v1 is rewritten in place under the same key, keeping release, asset, path, and hash fields. Switching a fork stores the new source and keeps the previous custom definition and the original catalog identity for Restore Upstream Source.
 4. **Contract 1 Single-NRO ZIP.** A reviewed catalog ZIP is staged, hash-checked, and streamed with the already-linked `switch-zlib`. Exactly one declared `.nro` member is extracted; absolute paths, `..`, encryption, symlinks, collisions, and extra payload members are rejected. The extracted NRO then uses the same `TransactionInstaller` path as a raw `.nro`. Contract 2 is not implemented.
 5. **Console source UX.** `Minus` opens Add App (`swkbd`), Bind / Switch Source, Restore Upstream Source, custom Stable/Prerelease channel toggle, interactive Select Release Asset picker, Unbind / Remove Custom Source, on-demand ETag-cached View Release Notes, and read-only kaiHEN System Diagnostics. `X` refreshes the catalog and checks custom sources. `L` / `R` switch All, Updates, Up to date, and Unidentified. `Y` batch-updates only confirmed, verified, fresh updates. `A` is the primary action, including Reinstall Latest when the NACP version matches but the bytes do not.
-6. **Read-only kaiHEN.** `Switch2PlatformServices::query_kaihen_runtime()` queries `<kaihen.h>` (`kaihenGetRoSession`, `kaihenOpenHomebrewSession`, `henGetStatus`, `henGetPluginCount`, `henGetPluginName`) into a forward-compatible 16-byte `HenStatus` snapshot without closing the non-owned `ldr:ro` override or opening plugin/FS/SM mutation sessions. When the user opens `Minus` -> `kaiHEN System Diagnostics (Read-Only)` (or presses `X` inside the modal), `AsyncWorker` lazily runs `inspect_kaihen_sd_diagnostics`: it classifies the 3 core runtime files (`ro/main`, `hen/main`, `game/main`) into `Missing`, `Mixed`, `Unknown`, `Matched`, or `Ambiguous` without hashing `bootstrap.bin`, reports `hbmenu.nro` provenance independently without narrowing ambiguous core matches, and verifies official `kaiHEN 20261128.1+` `sdmc:/kaihen/system.json` (`version`, `components[]`, `files[]`) against `sdmc:/kaihen/lib/` with bounded parsing (`256 KiB`, `32` components, `128` files). Nothing in this path creates, replaces, or deletes `sdmc:/kaihen/`.
+6. **Read-only kaiHEN.** `Switch2PlatformServices::query_kaihen_runtime()` queries `<kaihen.h>` (`kaihenGetRoSession`, `kaihenOpenHomebrewSession`, `henGetStatus`, `henGetPluginCount`, `henGetPluginName`) into a forward-compatible 16-byte `HenStatus` snapshot without closing the non-owned `ldr:ro` override or opening plugin/FS/SM mutation sessions. When the user opens `Minus` -> `kaiHEN System Diagnostics (Read-Only)` (or presses `X` inside the modal), `AsyncWorker` lazily runs `inspect_kaihen_sd_diagnostics`: it verifies the shared-library files declared in official `kaiHEN 20261128.1+` `sdmc:/kaihen/system.json` (`version`, `components[]`, `files[]`) against `sdmc:/kaihen/lib/` with bounded parsing (`256 KiB`, `32` components, `128` files). Nothing in this path creates, replaces, or deletes `sdmc:/kaihen/`.
 
 ## Update Correctness & Safety Guarantees
 
@@ -74,12 +74,12 @@ Key decisions are recorded in [`docs/adr/`](adr/):
    - Checks SD free space -> downloads to `tmp/` -> verifies size, SHA-256, and Switch 2 `NRO0`/`MOD0`/`OUN0`/`ASET` (after Contract 1 extraction when the package is a ZIP) -> revalidates the target hash -> writes `Prepared` journal -> backs up the existing `.nro` -> writes `Promoting` journal -> swaps the staged file (`fsdev_rename`-safe `.prev` preservation) -> writes `Promoted` journal -> commits `state.json` -> writes `Committed` journal -> removes backup and journal. Cleanup failure keeps the `Committed` journal.
    - Startup recovery reconciles `journal.json` and `state.json` with their `.prev` and `.tmp` sidecars before deciding the store is clean. The commit point is the rename onto the primary name. Corrupt journals, unreadable `state.json`, and targets matching neither hash are preserved, and `recovery_required` blocks new writes and inventory invalidation. Process-crash recovery is distinct from hardware power-loss durability on FAT32/exFAT (`sdmc:`), which is not claimed without device evidence.
 5. **Non-modification boundaries**:
-   - Single-NRO writes stay on normalized `sdmc:/switch/*.nro` paths (`UnauthorizedTarget`) and refuse `sdmc:/kaihen/`, shared libraries, system partitions, `sdmc:/hbmenu.nro`, and the running `KaiUpdater.nro`. Self-update is deferred Post-v1 (`#11`) until physical hardware verification.
+   - Single-NRO writes stay on normalized `sdmc:/switch/*.nro` paths (`UnauthorizedTarget`) and refuse `sdmc:/kaihen/`, shared libraries, system partitions, `sdmc:/hbmenu.nro`, and the running `kaiupdater.nro` (case-insensitive). Self-update is deferred Post-v1 (`#11`) until physical hardware verification.
    - HTTPS and artifact hashes do not independently protect against compromise of the catalog publisher's repository or Pages site.
 
 ## Binary footprint
 
-Measured `KaiUpdater.nro` sizes inside `kaiupdater-toolchain:20261127` (`elf2nro`, same NACP and icon), from [`ADR 0002`](adr/0002-dependencies-networking-json-crypto.md):
+Measured `KaiUpdater.nro` sizes inside `kaiupdater-toolchain:20261127` (`elf2nro`, same NACP and icon), from historical build audits and the [ZIP dependency evaluation](zip-dependency-evaluation.md):
 
 | Build | Size |
 |---|---|
@@ -87,8 +87,9 @@ Measured `KaiUpdater.nro` sizes inside `kaiupdater-toolchain:20261127` (`elf2nro
 | With embedded `v1/catalog.json` (`16,418` bytes) + Contract 1 `switch-zlib` extractor (`+16,384` bytes) | `4,121,391` bytes |
 | Full `C1-C10` + `C12` NRO (10-package catalog, `16,418` bytes) | `4,322,095` bytes |
 | Remediated `C1-C10` + `C12` NRO (expanded 62-package embedded catalog, `80,941` bytes) | `4,408,111` bytes (about 4.20 MiB) |
+| Same catalog with libzip Contract 1 reader | `4,518,703` bytes (108 KiB more) |
 
-`switch-libarchive` was measured at `+311,296` bytes and rejected. Contract 1 only needs Store and Deflate, which `switch-zlib` already links.
+Contract 1 now uses libzip for ZIP and ZIP64 validation and streams Store and Deflate through the existing `switch-zlib`. Physical Switch 2 ZIP installation remains part of the device acceptance gates.
 
 ## Audited Platform & Filesystem Semantics
 
@@ -105,17 +106,17 @@ Measured `KaiUpdater.nro` sizes inside `kaiupdater-toolchain:20261127` (`elf2nro
 ## Milestones
 
 - **`v0.1.0` foundation:** Pinned `[ounce]` toolchain, portable core, `NRO0`/`OUN0`/`NACP` parser, GitHub Releases client, verified downloads, recoverable single-NRO transactions, Horizon-styled controller UI, and reproducible release packaging. Legacy `repos.json` still migrates.
-- **C1 (#13) through C10 (#20), plus C12 client work (#12, consolidating #7):** Catalog schema and registry, shared `nro-inspect`, reviewed publication tooling, embedded snapshot and freshness, five-level discovery, bindings, Add App, NACP ordering, Contract 1 ZIP, read-only kaiHEN diagnostics, and the controller surface (filters, source menu, Release Notes). Host and container evidence only.
+- **C1 (#13) through C10 (#20), plus C12 client work (#12, consolidating #7):** Catalog schema and registry, shared `nro-inspect`, reviewed publication tooling, embedded snapshot and freshness, five-level discovery, bindings, Add App, NACP ordering, Contract 1 ZIP, read-only kaiHEN diagnostics, and the controller surface (filters, source menu, Release Notes). Host and container checks passed. Physical coverage is tracked under #12.
 - **C11 (#9):** Managed-Resource ZIP, deferred Post-v1. Not in this binary.
 - **Self-update (#11):** Deferred Post-v1 pending physical hardware verification.
-- **Gates G1 and G2:** Specified in [`docs/device-acceptance.md`](device-acceptance.md). Not run. Status is `not tested` for every row.
+- **Console acceptance (#12):** The direct NRO update passed after console clock correction. The Single-NRO ZIP update passed on CI commit `a81709ae91315f2b08cf38c4a1260f3a2cce7b7d` after libzip was switched to libounce entropy. The installed Akira 1.0.5 binary and state record matched the catalog member. Add App, other G2 checks, firmware, and the running kaiHEN version remain pending. G1 is optional for v1.0.0. See [`docs/device-acceptance.md`](device-acceptance.md).
 
 ## Release Artifacts
 
 Running `make host-test`, `make docker-build`, and `make release` produces:
 
-- `dist/release/KaiUpdater.nro`: Stripped Switch 2 NRO (`OUN0 platform=2`).
-- `dist/release/KaiUpdater-v<version>-sd.zip`: Canonical SD archive (`switch/KaiUpdater/KaiUpdater.nro`).
+- `dist/release/kaiupdater.nro`: Stripped Switch 2 NRO (`OUN0 platform=2`).
+- `dist/release/KaiUpdater-v<version>-sd.zip`: Canonical SD archive (`switch/kaiupdater/kaiupdater.nro`).
 - `dist/release/BUILDINFO.json`: Sanitized build provenance.
 - `dist/release/SHA256SUMS`: Release SHA-256 checksums.
 - `dist/debug/KaiUpdater-v<version>.elf`: Unstripped ELF debug symbols retained separately.

@@ -8,12 +8,21 @@ ICON		:=	assets/icon.jpg
 
 BUILD		:=	build
 HOST_BUILD	:=	build-host
-DIST_DIR	:=	dist/sd/switch/$(TARGET)
-DIST_NRO	:=	$(DIST_DIR)/$(TARGET).nro
+APP_ID		:=	kaiupdater
+DIST_DIR	:=	dist/sd/switch/$(APP_ID)
+DIST_NRO	:=	$(DIST_DIR)/$(APP_ID).nro
 DOCKER_IMAGE	:=	kaiupdater-toolchain:20261127
 
 HOST_CC		?=	cc
 HOST_CXX	?=	c++
+LIBZIP_SOURCE	:=	third_party/libzip-1.12.1.tar.xz
+LIBZIP_PATCH	:=	third_party/libzip-contract-limits.patch
+ZIP_ENTRY_LIMIT	:=	256
+LIBZIP_OPTIONS	:=	-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+			-DBUILD_TOOLS=OFF -DBUILD_REGRESS=OFF -DBUILD_EXAMPLES=OFF \
+			-DBUILD_DOC=OFF -DBUILD_OSSFUZZ=OFF -DENABLE_FDOPEN=OFF \
+			-DENABLE_COMMONCRYPTO=OFF -DENABLE_GNUTLS=OFF -DENABLE_OPENSSL=OFF \
+			-DENABLE_WINDOWS_CRYPTO=OFF -DENABLE_BZIP2=OFF -DENABLE_LZMA=OFF -DENABLE_ZSTD=OFF
 HOST_CFLAGS	:=	-Wall -Wextra -Werror -O2
 HOST_CXXFLAGS	:=	-std=c++20 -Wall -Wextra -Werror -pedantic -O2
 
@@ -63,18 +72,52 @@ $(HOST_CATALOG_HEADER): catalog/v1/catalog.json Makefile
 	Path(sys.argv[2]).write_text(header + rows + "\n};\nstatic const std::size_t catalog_json_size = sizeof(catalog_json);\n")' $< $@
 
 HOST_JOBS ?= 4
+HOST_LIBZIP := $(HOST_BUILD)/libzip/lib/libzip.a
+ASAN_LIBZIP := $(HOST_BUILD)/libzip-asan/lib/libzip.a
+TSAN_LIBZIP := $(HOST_BUILD)/libzip-tsan/lib/libzip.a
+SWITCH_LIBZIP := $(BUILD)/libzip/lib/libzip.a
 
-host-test-native: nro-inspect $(HOST_CATALOG_HEADER)
+# Extract the pinned release offline and use upstream's own CMake configuration.
+# Invalidate the corresponding CMake build trees when the tarball or patch changes.
+$(HOST_BUILD)/libzip-src/CMakeLists.txt: $(LIBZIP_SOURCE) $(LIBZIP_PATCH)
+	rm -rf $(@D) $(HOST_BUILD)/libzip $(HOST_BUILD)/libzip-asan $(HOST_BUILD)/libzip-tsan
+	mkdir -p $(@D)
+	tar -xf $(LIBZIP_SOURCE) -C $(@D) --strip-components=1
+	patch -s -d $(@D) -p1 < $(LIBZIP_PATCH)
+	touch $@
+
+$(BUILD)/libzip-src/CMakeLists.txt: $(LIBZIP_SOURCE) $(LIBZIP_PATCH)
+	rm -rf $(@D) $(BUILD)/libzip
+	mkdir -p $(@D)
+	tar -xf $(LIBZIP_SOURCE) -C $(@D) --strip-components=1
+	patch -s -d $(@D) -p1 < $(LIBZIP_PATCH)
+	touch $@
+
+$(HOST_LIBZIP) $(ASAN_LIBZIP) $(TSAN_LIBZIP): $(HOST_BUILD)/libzip-src/CMakeLists.txt Makefile
+	cmake -S $(<D) -B $(dir $(@D)) $(LIBZIP_OPTIONS) -DCMAKE_C_COMPILER=$(HOST_CC) -DCMAKE_C_FLAGS="-DKAIUPDATER_ZIP_ENTRY_LIMIT=$(ZIP_ENTRY_LIMIT) $(ZIP_CFLAGS)"
+	cmake --build $(dir $(@D)) --parallel $(HOST_JOBS)
+
+$(ASAN_LIBZIP): ZIP_CFLAGS := -fsanitize=address,undefined -fno-omit-frame-pointer
+$(TSAN_LIBZIP): ZIP_CFLAGS := -fsanitize=thread -fno-omit-frame-pointer
+
+$(SWITCH_LIBZIP): $(BUILD)/libzip-src/CMakeLists.txt Makefile
+	cmake -S $(<D) -B $(dir $(@D)) $(LIBZIP_OPTIONS) -DCMAKE_TOOLCHAIN_FILE=$(DEVKITPRO)/libounce/cmake/Switch2.cmake \
+		-DCMAKE_C_FLAGS="-D__SWITCH2__ -DKAIUPDATER_ZIP_ENTRY_LIMIT=$(ZIP_ENTRY_LIMIT)"
+	cmake --build $(dir $(@D)) --parallel $(HOST_JOBS)
+
+HOST_LIBZIP_INCLUDES := -isystem $(HOST_BUILD)/libzip-src/lib -isystem $(HOST_BUILD)/libzip
+
+host-test-native: nro-inspect $(HOST_CATALOG_HEADER) $(HOST_LIBZIP)
 	@mkdir -p $(HOST_BUILD)/objs
 	@pids=""; jobs=0; for src in $(CORE_SRCS); do \
 		obj=$(HOST_BUILD)/objs/$$(basename $$src .cpp).o; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) -c $$src -o $$obj & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) $(HOST_LIBZIP_INCLUDES) -c $$src -o $$obj & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
 		if [ $$jobs -ge $(HOST_JOBS) ]; then for p in $$pids; do wait $$p || exit 1; done; pids=""; jobs=0; fi; \
 	done; for p in $$pids; do wait $$p || exit 1; done
 	@pids=""; jobs=0; for test_src in $(TEST_SRCS); do \
 		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp); \
 		echo "[host-test] Building $$bin"; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs/*.o $(YYJSON_OBJ) -lz -pthread -o $$bin & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs/*.o $(YYJSON_OBJ) $(HOST_LIBZIP) -lz -pthread -o $$bin & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
 		if [ $$jobs -ge $(HOST_JOBS) ]; then for p in $$pids; do wait $$p || exit 1; done; pids=""; jobs=0; fi; \
 	done; for p in $$pids; do wait $$p || exit 1; done
 	@for test_src in $(TEST_SRCS); do \
@@ -84,18 +127,18 @@ host-test-native: nro-inspect $(HOST_CATALOG_HEADER)
 	done
 	python3 tests/test_nro_inspect.py $(HOST_BUILD)/nro-inspect
 
-host-test-sanitizers: $(HOST_CATALOG_HEADER)
+host-test-sanitizers: $(HOST_CATALOG_HEADER) $(ASAN_LIBZIP) $(TSAN_LIBZIP)
 	@mkdir -p $(HOST_BUILD)/objs_asan $(HOST_BUILD)/objs_tsan
 	$(HOST_CC) $(HOST_CFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wno-unused-const-variable -c third_party/yyjson/yyjson.c -o $(HOST_BUILD)/yyjson_asan.o
 	@pids=""; jobs=0; for src in $(CORE_SRCS); do \
 		obj=$(HOST_BUILD)/objs_asan/$$(basename $$src .cpp).o; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) -c $$src -o $$obj & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) -isystem $(HOST_BUILD)/libzip-src/lib -isystem $(HOST_BUILD)/libzip-asan -c $$src -o $$obj & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
 		if [ $$jobs -ge $(HOST_JOBS) ]; then for p in $$pids; do wait $$p || exit 1; done; pids=""; jobs=0; fi; \
 	done; for p in $$pids; do wait $$p || exit 1; done
 	@pids=""; jobs=0; for test_src in $(TEST_SRCS); do \
 		bin=$(HOST_BUILD)/$$(basename $$test_src .cpp)_asan; \
 		echo "[asan+ubsan] Building $$bin"; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs_asan/*.o $(HOST_BUILD)/yyjson_asan.o -lz -pthread -o $$bin & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs_asan/*.o $(HOST_BUILD)/yyjson_asan.o $(ASAN_LIBZIP) -lz -pthread -o $$bin & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
 		if [ $$jobs -ge $(HOST_JOBS) ]; then for p in $$pids; do wait $$p || exit 1; done; pids=""; jobs=0; fi; \
 	done; for p in $$pids; do wait $$p || exit 1; done
 	@for test_src in $(TEST_SRCS); do \
@@ -106,14 +149,14 @@ host-test-sanitizers: $(HOST_CATALOG_HEADER)
 	$(HOST_CC) $(HOST_CFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Wno-unused-const-variable -c third_party/yyjson/yyjson.c -o $(HOST_BUILD)/yyjson_tsan.o
 	@pids=""; jobs=0; for src in $(CORE_SRCS); do \
 		obj=$(HOST_BUILD)/objs_tsan/$$(basename $$src .cpp).o; \
-		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) -c $$src -o $$obj & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
+		$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $(HOST_CATALOG_FLAGS) -isystem $(HOST_BUILD)/libzip-src/lib -isystem $(HOST_BUILD)/libzip-tsan -c $$src -o $$obj & pids="$$pids $$!"; jobs=$$((jobs + 1)); \
 		if [ $$jobs -ge $(HOST_JOBS) ]; then for p in $$pids; do wait $$p || exit 1; done; pids=""; jobs=0; fi; \
 	done; for p in $$pids; do wait $$p || exit 1; done
 	@for test_src in tests/test_updater_shell.cpp tests/test_lifecycle.cpp; do \
 		if [ -f "$$test_src" ]; then \
 			bin=$(HOST_BUILD)/$$(basename $$test_src .cpp)_tsan; \
 			echo "[tsan] Building & Running $$bin"; \
-			$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs_tsan/*.o $(HOST_BUILD)/yyjson_tsan.o -lz -pthread -o $$bin || exit 1; \
+			$(HOST_CXX) $(HOST_CXXFLAGS) -O1 -fsanitize=thread -fno-omit-frame-pointer -Iinclude -Ithird_party/yyjson $$test_src $(HOST_BUILD)/objs_tsan/*.o $(HOST_BUILD)/yyjson_tsan.o $(TSAN_LIBZIP) -lz -pthread -o $$bin || exit 1; \
 			$$bin || exit 1; \
 		fi; \
 	done
@@ -136,6 +179,8 @@ release:
 switch2:
 ifeq ($(strip $(DEVKITPRO)),)
 	$(error "DEVKITPRO is not set. Run 'make docker-build' on host or build inside the toolchain container.")
+else
+switch2: $(SWITCH_LIBZIP)
 endif
 	@mkdir -p $(BUILD) $(DIST_DIR)
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
@@ -175,6 +220,7 @@ export HFILES_TTF	:=	$(TTFFILES:.ttf=_ttf.h)
 
 LIBDIRS		:=	$(PORTLIBS) $(LIBNX)
 export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(TOPDIR)/$(dir)) \
+			-isystem $(CURDIR)/libzip-src/lib -isystem $(CURDIR)/libzip \
 			-isystem $(PORTLIBS)/include/freetype2 \
 			-isystem $(PORTLIBS)/include/harfbuzz \
 			$(foreach dir,$(LIBDIRS),-isystem $(dir)/include) \
@@ -188,7 +234,7 @@ export CXXFLAGS	:=	$(CFLAGS) -std=c++20 -fno-exceptions -fno-rtti
 export ASFLAGS	:=	-g $(ARCH)
 export LDFLAGS	=	-specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,-Map,$(CURDIR)/$(TARGET).map \
 			-Wl,-u,catalog_json
-export LIBS	:=	-lcurl -lfreetype -lharfbuzz -lpng16 -lbz2 -lz -lturbojpeg -lm -lnx
+export LIBS	:=	-L$(CURDIR)/libzip/lib -lzip -lcurl -lfreetype -lharfbuzz -lpng16 -lbz2 -lz -lturbojpeg -lm -lnx
 
 export NROFLAGS	+=	--icon=$(APP_ICON) --nacp=$(CURDIR)/$(TARGET).nacp
 
@@ -200,6 +246,8 @@ all: $(OUTPUT).nro
 $(OUTPUT).nro: $(OUTPUT).elf $(OUTPUT).nacp
 
 $(OUTPUT).elf: $(OFILES)
+
+zip_nro_extractor.o: libzip/lib/libzip.a
 
 yyjson.o: CFLAGS += -Wno-unused-const-variable
 

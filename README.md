@@ -6,7 +6,7 @@
 
 KaiUpdater is a native homebrew update manager for Switch 2 consoles running kaiHEN. On first launch it finds `.nro` files already installed under `sdmc:/switch/` and matches them to a reviewed static catalog, with no JSON to write by hand. The catalog at `https://thedavidweng.github.io/KaiUpdater/v1/catalog.json` refreshes over HTTPS; an embedded copy of `catalog/v1/catalog.json` is the offline baseline when the network or the cache is unavailable.
 
-You can add an uncataloged GitHub app on the console with `swkbd`, confirm or switch a fork before the first install, and restore the upstream source later. Downloads are SHA-256 checked and applied through a recoverable file transaction. Catalog Single-NRO ZIPs (Contract 1) are extracted to the one declared `.nro` and then take the same path. kaiHEN runtime status, the SD release fingerprint, and `system.json` are read only; KaiUpdater never writes kaiHEN, `hbmenu`, plugins, or system files, and it does not update itself.
+You can add an uncataloged GitHub app on the console with `swkbd`, confirm or switch a fork before the first install, and restore the upstream source later. Downloads are SHA-256 checked and applied through a recoverable file transaction. Catalog Single-NRO ZIPs (Contract 1) are extracted to the one declared `.nro` and then take the same path. kaiHEN runtime status and `system.json` shared-library verification are read only; KaiUpdater never writes kaiHEN, `hbmenu`, plugins, or system files, and it does not update itself.
 
 The project is still experimental. Host C++ and Python suites, ASan/UBSan/TSan, `nro-inspect`, and the reproducible Docker Switch 2 `libounce` build plus artifact audit pass. Physical Switch 2 console acceptance is pending ([`docs/device-acceptance.md`](docs/device-acceptance.md)). Contract 2 Managed-Resource ZIP (`#9`) and self-update (`#11`) are deferred Post-v1.
 
@@ -20,7 +20,7 @@ Screenshots are rendered on a Mac by the app's own Framebuffer renderer and cont
 
 ## Features
 
-- **Single `hbmenu` entry:** Installs as one standalone Switch 2 NRO (`switch/KaiUpdater/KaiUpdater.nro`).
+- **Single `hbmenu` entry:** Installs as one standalone Switch 2 NRO (`switch/kaiupdater/kaiupdater.nro`).
 - **Zero-setup catalog:** Discovers local homebrew and checks the reviewed catalog before any custom source. Direct GitHub API calls are reserved for custom repositories, Add App, and Release Notes you open.
 - **Local version detection:** Reads the installed version from each `.nro`'s `NACP` and checks Switch 2 `OUN0` metadata. Files changed outside KaiUpdater are detected by SHA-256 and re-read.
 - **Fork-safe sources:** Ambiguous catalog matches stay out of batch updates until you confirm the repository, channel, and target. Bindings stay with the installed path when you switch forks.
@@ -38,17 +38,17 @@ Screenshots are rendered on a Mac by the app's own Framebuffer renderer and cont
 
 No release has been published yet. Build the NRO yourself (see [Building](#building)).
 
-1. Run `make docker-build`, then copy `dist/sd/switch/KaiUpdater/KaiUpdater.nro` to `sdmc:/switch/KaiUpdater/KaiUpdater.nro` on your SD card.
+1. Run `make docker-build`, then copy `dist/sd/switch/kaiupdater/kaiupdater.nro` to `sdmc:/switch/kaiupdater/kaiupdater.nro` on your SD card.
 2. Start kaiHEN, open `hbmenu`, and launch KaiUpdater. It creates `sdmc:/config/kaiupdater/` as it needs files. You do not write those files yourself.
 3. If an older `sdmc:/config/kaiupdater/repos.json` is present, the first launch copies every entry into `custom_repos.json` and `bindings.json` and leaves `repos.json` in place. `config.json` remains optional.
 
-To uninstall, delete `sdmc:/switch/KaiUpdater/` and `sdmc:/config/kaiupdater/` from your SD card. Apps installed through KaiUpdater stay where they are.
+To uninstall, delete `sdmc:/switch/kaiupdater/` (or legacy `sdmc:/switch/KaiUpdater/`) and `sdmc:/config/kaiupdater/` from your SD card. Apps installed through KaiUpdater stay where they are.
 
 ## SD card layout
 
 | Path | Role |
 |---|---|
-| `sdmc:/switch/KaiUpdater/KaiUpdater.nro` | The app `hbmenu` launches. |
+| `sdmc:/switch/kaiupdater/kaiupdater.nro` | The app `hbmenu` launches. |
 | `sdmc:/config/kaiupdater/` | Bindings, custom sources, install state, catalog cache, and transaction files. Created automatically. |
 
 `repos.json` is optional legacy input. See [`docs/configuration.md`](docs/configuration.md) for each managed file, `config.json`, and what `Minus` can change on the console.
@@ -68,9 +68,9 @@ To uninstall, delete `sdmc:/switch/KaiUpdater/` and `sdmc:/config/kaiupdater/` f
 | **Touch** *(Handheld)* | Tap a row or filter tab; tap again to open; tap dialog buttons |
 
 - **Confirmation first:** Every install opens a dialog with the source, target path, release, asset, and verification method. Overwriting a newer or unknown local version, replacing a switched source, and reinstalling the same NACP version default to **Cancel**.
-- **Protected paths:** Writes to `sdmc:/kaihen/`, `sdmc:/hbmenu.nro`, the running `KaiUpdater.nro`, and anything outside `sdmc:/switch/*.nro` are refused.
+- **Protected paths:** Writes to `sdmc:/kaihen/`, `sdmc:/hbmenu.nro`, the running `kaiupdater.nro` (regardless of filename case), and anything outside `sdmc:/switch/*.nro` are refused.
 - **Recovery lock:** If an earlier install was interrupted and cannot be resolved automatically, new installs stay blocked until the files under `sdmc:/config/kaiupdater/tmp/` are inspected.
-- **Read-only kaiHEN:** Runtime status (`HenStatus` from `libkaihen`), the catalog SD fingerprint, and `sdmc:/kaihen/system.json` are inspection only. They are not a menu that writes those paths.
+- **Read-only kaiHEN:** View live status and IPC plugins through `libkaihen` and verify shared libraries against `sdmc:/kaihen/system.json`.
 - **Risk notice:** Experimental homebrew carries platform and account risks with no claims of undetectability or ban safety.
 
 ## Requesting Catalog Additions
@@ -86,6 +86,9 @@ Protected components (`kaiHEN`, `hbmenu`, `hbloader`), background plugins, `.nso
 ## Building
 
 Host tests run without Docker, and the Switch 2 NRO builds reproducibly via the pinned `Dockerfile` (`devkitpro/devkita64:20260219` + `[ounce]` `libounce`):
+
+
+Native host tests require CMake and zlib development headers. The pinned libzip source ships with the repository and builds offline. See the [ZIP dependency evaluation](docs/zip-dependency-evaluation.md) for its build and update procedure.
 
 ```sh
 make host-test             # Deterministic host unit tests

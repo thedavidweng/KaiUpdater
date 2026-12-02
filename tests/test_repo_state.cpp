@@ -86,6 +86,12 @@ void test_repos_and_protected_paths() {
     assert(kaiupdater::is_protected_path("sdmc:/hbmenu.nro"));
     assert(kaiupdater::is_protected_path("sdmc:/switch/hbmenu.nro"));
     assert(kaiupdater::is_protected_path("sdmc:/switch/KaiUpdater/KaiUpdater.nro"));
+    assert(kaiupdater::is_protected_path("sdmc:/switch/kaiupdater/kaiupdater.nro"));
+    assert(kaiupdater::is_protected_path("sdmc:/SWITCH/KaiUpdater/KAIUPDATER.NRO"));
+    assert(kaiupdater::is_protected_path("sdmc:/switch/KaiUpdater/KaiUpdater.nro", "switch/kaiupdater/kaiupdater.nro"));
+    assert(kaiupdater::is_protected_path("sdmc:/switch/kaiupdater/kaiupdater.nro", "switch/KaiUpdater/KaiUpdater.nro"));
+    assert(kaiupdater::is_protected_path("sdmc:/switch/CustomDir/MyUpdater.nro", "sdmc:/switch/customdir/myupdater.nro"));
+    assert(kaiupdater::is_protected_path("sdmc:/switch/kaiupdater/kaiupdater.nro", "switch/CustomDir/MyUpdater.nro"));
     assert(kaiupdater::is_protected_path("sdmc:/config/kaiupdater/state.json"));
     assert(kaiupdater::is_protected_path("nand:/title/something"));
     assert(!kaiupdater::is_protected_path("sdmc:/switch/KaiLocale/KaiLocale.nro"));
@@ -93,6 +99,7 @@ void test_repos_and_protected_paths() {
     assert(kaiupdater::is_authorized_v1_nro_target("sdmc:/switch/KaiLocale/KaiLocale.nro"));
     assert(!kaiupdater::is_authorized_v1_nro_target("sdmc:/foo.nro"));
     assert(!kaiupdater::is_authorized_v1_nro_target("sdmc:/switch/KaiUpdater/KaiUpdater.nro"));
+    assert(!kaiupdater::is_authorized_v1_nro_target("sdmc:/switch/kaiupdater/kaiupdater.nro"));
     assert(!kaiupdater::is_authorized_v1_nro_target("sdmc:/switch/App/not_an_nro.bin"));
     assert(!kaiupdater::is_authorized_v1_nro_target("sdmc:/hbmenu.nro"));
 }

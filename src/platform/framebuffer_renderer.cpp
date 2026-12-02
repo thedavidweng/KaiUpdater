@@ -936,10 +936,11 @@ void FramebufferRenderer::render_list(const RenderSurface& s,
         draw_text(s, text_x, r.y + sc(50), name_px, row.name, pal.text_primary, text_w);
 
         const auto local = row.local_version.empty() ?
-            (row.installed ? (row.repo.empty() ? row.target_rel : "Version unavailable") : "Not installed") :
-            row.local_version;
-        const std::string from = row.local_hash_only ? std::string(kLocalHashOnlyLabel) :
-            (row.repo.empty() ? "" : row.repo + "  ·  ") + local;
+            (row.installed ? (row.repo.empty() && !row.show_target_in_list ? row.target_rel : "Version unavailable") :
+            "Not installed") : row.local_version;
+        const auto& source = row.show_target_in_list ? row.target_rel : row.repo;
+        const std::string from = (source.empty() || (row.local_hash_only && !row.show_target_in_list)
+            ? "" : source + "  ·  ") + (row.local_hash_only ? std::string(kLocalHashOnlyLabel) : local);
         const int sub_y = r.y + sc(86);
         draw_text(s, text_x, sub_y, sub_px, from, row.local_hash_only ? pal.warning : pal.text_faint, text_w);
         if (!row.local_hash_only && !row.remote_version.empty() && is_actionable(row.status)) {
@@ -989,6 +990,9 @@ void FramebufferRenderer::render_footer(const RenderSurface& s,
     case ModalKind::Diagnostics:
         hints = {{'X', "Verify"}, {'B', "Close"}};
         break;
+    case ModalKind::LoadingInventory:
+        hints = {{'+', "Exit"}};
+        break;
     case ModalKind::Progress:
         hints = {{'B', "Cancel"}};
         break;
@@ -1002,7 +1006,8 @@ void FramebufferRenderer::render_footer(const RenderSurface& s,
             if (!view.rows.empty()) {
                 const auto& row = view.rows[std::min(view.selected, view.rows.size() - 1)];
                 hints.push_back({'A', row.catalog_status == CatalogAppStatus::SourceConfirmationRequired
-                    ? "Confirm Source" : row.can_select_asset ? "Select Asset" : primary_action_label(row.status)});
+                    ? "Confirm Source" : row.catalog_status == CatalogAppStatus::Unidentified
+                    ? "Bind Source" : row.can_select_asset ? "Select Asset" : primary_action_label(row.status)});
             }
             hints.insert(hints.end(), {{'X', "Check All"}, {'Y', "Update All"}, {'-', "Manage Sources"}, {'+', "Exit"}});
         }
@@ -1095,17 +1100,19 @@ void FramebufferRenderer::render_modal(const RenderSurface& s,
         }
     };
 
-    if (view.modal == ModalKind::Progress) {
-        const float frac = view.progress_total > 0
-            ? static_cast<float>(view.progress_bytes) / static_cast<float>(view.progress_total)
-            : 0.f;
-        const std::string stats = format_bytes(view.progress_bytes) +
-            (view.progress_total > 0 ? (" / " + format_bytes(view.progress_total)) : "");
+    const bool loading = view.modal == ModalKind::LoadingInventory;
+    if (loading || view.modal == ModalKind::Progress) {
+        const auto completed = loading ? view.progress_step : view.progress_bytes;
+        const auto total = loading ? view.progress_steps : view.progress_total;
+        const float frac = total > 0 ? static_cast<float>(completed) / static_cast<float>(total) : 0.f;
         items.push_back({DialogItem::Kind::Title, view.modal_title, {}, 0, 0});
         items.push_back({DialogItem::Kind::Gap, {}, {}, 0, sc(36)});
         items.push_back({DialogItem::Kind::Progress, {}, {}, 0, 0});
         items.push_back({DialogItem::Kind::Gap, {}, {}, 0, sc(20)});
-        items.push_back({DialogItem::Kind::Note, stats, pal.text_primary, 0, 0});
+        if (!loading) {
+            const std::string stats = format_bytes(completed) + (total > 0 ? " / " + format_bytes(total) : "");
+            items.push_back({DialogItem::Kind::Note, stats, pal.text_primary, 0, 0});
+        }
         add_body(pal.text_secondary);
         draw_dialog_content(s, box, items, pal, pal.dialog_bg, frac);
         return;

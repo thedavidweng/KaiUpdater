@@ -95,10 +95,22 @@
       "version": "3.7.2-7",
       "license": ["BSD-2-Clause"],
       "linked": false,
-      "notes": "Evaluated in C9 (+311,296B static-link overhead); rejected in favor of 16 KiB streaming Store/Deflate reader over switch-zlib."
+      "notes": "Installed in the base image. Evaluated for the ZIP reader and excluded from the NRO."
     }
   },
   "vendored_libraries": {
+    "libzip": {
+      "repo": "nih-at/libzip",
+      "version": "1.12.1",
+      "url": "https://libzip.org/download/libzip-1.12.1.tar.xz",
+      "license": "BSD-3-Clause",
+      "files": {
+        "third_party/libzip-1.12.1.tar.xz": "c40062022a1963c80573d48f6070792297cecd7c6bffe3aefcac0d8b9bee8913",
+        "third_party/libzip-contract-limits.patch": "29c606c65ac0004fc5eeca399dc03839c625fa429cd07947c9ee05899cb690b7",
+        "LICENSES/libzip-BSD-3-Clause.txt": "84a3444c82344fe8e6e13e5745a3e74dc13abd714d307aa0eb41ae26e51f9ae7"
+      },
+      "notes": "Uses existing zlib. The local patch applies KaiUpdater's entry ceiling during library open, compares local and central encryption and data-descriptor flags, rejects conflicting Unicode path aliases, rejects Deflate streams that end before Z_STREAM_END, tags internal read errors for diagnostics, and routes Switch 2 entropy through libounce randomGet."
+    },
     "yyjson": {
       "repo": "ibireme/yyjson",
       "version": "0.12.0",
@@ -236,8 +248,8 @@
       "role": "Engineering baseline for Docker, Makefile, artifact audit, release packaging, ADRs, and device gates"
     },
     {
-      "name": "thedavidweng/wiliwili-ns2",
-      "url": "https://github.com/thedavidweng/wiliwili-ns2",
+      "name": "thedavidweng/wiliwili-plus",
+      "url": "https://github.com/thedavidweng/wiliwili-plus",
       "branch": "main",
       "commit": "0a3b1299c9a8c6abd227d17c031c542bf2a79a0d",
       "commit_date": "2026-11-27T01:25:12Z",

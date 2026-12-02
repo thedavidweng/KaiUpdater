@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -70,30 +69,22 @@ struct CatalogPackageRecord {
     std::uint64_t last_verified_at_epoch = 0;
 };
 
-enum class KaihenLayout { FlatLegacy, SdcardPrefixed };
-
-struct KaihenReleaseFingerprint {
-    std::string tag;
-    std::uint64_t published_at_epoch = 0;
-    KaihenLayout layout = KaihenLayout::FlatLegacy;
-    std::map<std::string, std::string> required_files;
-    std::map<std::string, std::string> optional_files;
-};
-
-struct KaihenMetadata {
+struct CatalogManualUpdate {
     std::string repo_slug;
     std::uint64_t github_repo_id = 0;
-    std::string canonical_repo_url;
-    std::vector<KaihenReleaseFingerprint> releases;
+    std::vector<std::string> targets;
+    std::string reason;
 };
 
 struct CatalogSnapshot {
     std::uint64_t schema_version = 0;
     std::uint64_t generated_at_epoch = 0;
     std::vector<CatalogPackageRecord> packages;
-    KaihenMetadata kaihen;
+    std::vector<CatalogManualUpdate> manual_updates;
 };
 
+const CatalogManualUpdate* find_manual_update(const CatalogSnapshot* snapshot, std::string_view target,
+                                              std::string_view repo = {}, std::uint64_t repo_id = 0);
 std::string_view embedded_catalog_json_bytes();
 bool parse_rfc3339_utc_epoch(std::string_view text, std::uint64_t& out_epoch);
 std::optional<std::uint64_t> parse_http_date_epoch(std::string_view text);

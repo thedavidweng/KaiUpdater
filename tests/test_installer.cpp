@@ -368,14 +368,71 @@ void test_safety_rejections_and_cancellation() {
     assert(!sw1_res.ok && sw1_res.error.find("Switch 2") != std::string::npos);
     assert(disk_hash(target_abs) == old_hash);
 
-    // 4. Unauthorized & Protected destinations refused
-    auto unauth_entry = entry;
-    unauth_entry.target = "sdmc:/Demo.nro";
-    unauth_entry.canonical_target_rel = "Demo.nro";
-    auto unauth_status = make_app_status(unauth_entry, "", "", "v0.2.0", new_bytes, false);
-    const auto unauth_res = installer.install_nro(
-        unauth_status, gh, kaiupdater::AppConfig{}, state, state_path, nullptr, nullptr, 1000);
-    assert(!unauth_res.ok);
+    // 4. Unauthorized & Protected destinations (including legacy and lowercase KaiUpdater case variants) refused
+    for (const char* blocked : {"Demo.nro", "switch/KaiUpdater/KaiUpdater.nro", "switch/kaiupdater/kaiupdater.nro"}) {
+        auto unauth_entry = entry;
+        unauth_entry.target = std::string("sdmc:/") + blocked;
+        unauth_entry.canonical_target_rel = blocked;
+        auto unauth_status = make_app_status(unauth_entry, "", "", "v0.2.0", new_bytes, false);
+        const auto unauth_res = installer.install_nro(
+            unauth_status, gh, kaiupdater::AppConfig{}, state, state_path, nullptr, nullptr, 1000);
+        assert(!unauth_res.ok);
+    }
+
+    // 4b. Interrupted Promoted journal with new-case target cleanly replaces old-case state record with no journal loss
+    {
+        const auto jtmp = std::filesystem::temp_directory_path() / "kaiupdater_test_case_journal";
+        std::filesystem::remove_all(jtmp);
+        const auto jsdmc = jtmp / "sdmc";
+        const auto jstate_path = jsdmc / "config/kaiupdater/state.json";
+        const auto k_old = make_nro_bytes("0.1.0");
+        const auto k_new = make_nro_bytes("0.2.0");
+        const auto k_old_hash = kaiupdater::sha256_hex(k_old);
+        const auto k_new_hash = kaiupdater::sha256_hex(k_new);
+        write_bytes(jsdmc / "switch/kailocale/kailocale.nro", k_old);
+
+        kaiupdater::InstallStateStore jstate;
+        kaiupdater::InstallationRecord old_rec;
+        old_rec.repo = "thedavidweng/kailocale";
+        old_rec.canonical_target_rel = "switch/KaiLocale/KaiLocale.nro";
+        old_rec.target_path = old_rec.canonical_target_rel;
+        old_rec.installed_sha256 = k_old_hash;
+        old_rec.installed_paths = {old_rec.canonical_target_rel};
+        jstate.upsert(old_rec);
+        std::string jerr;
+        assert(jstate.save(jstate_path, jerr));
+
+        kaiupdater::RepositoryEntry kentry;
+        kentry.id = "switch/kailocale/kailocale.nro";
+        kentry.name = "KaiLocale";
+        kentry.repo = "thedavidweng/KaiLocale";
+        kentry.asset = "Demo.nro";
+        kentry.target = "sdmc:/switch/kailocale/kailocale.nro";
+        kentry.canonical_target_rel = "switch/kailocale/kailocale.nro";
+        kentry.sha256_asset = "SHA256SUMS";
+
+        FakeHttpClient khttp;
+        khttp.nro_payload = k_new;
+        khttp.sums_body = k_new_hash + "  Demo.nro\n";
+        kaiupdater::GitHubClient kgh(khttp);
+        kaiupdater::TransactionInstaller kinst(jsdmc);
+        const auto kstatus = make_app_status(kentry, "0.1.0", k_old_hash, "v0.2.0", k_new, true);
+        const auto interrupted = kinst.install_nro(
+            kstatus, kgh, kaiupdater::AppConfig{}, jstate, jstate_path, nullptr, nullptr, 1500,
+            kaiupdater::InstallFaultPoint::AfterPromotedBeforeStateSave);
+        assert(!interrupted.ok && interrupted.recovery_required);
+        assert(kinst.has_unresolved_journal());
+
+        kaiupdater::InstallStateStore recovered_state;
+        assert(recovered_state.load(jstate_path, jerr));
+        const auto rec_out = kinst.recover_pending_transactions(&recovered_state, &jstate_path);
+        assert(rec_out.status == kaiupdater::RecoveryStatus::Recovered && !rec_out.recovery_required);
+        assert(!kinst.has_unresolved_journal());
+        assert(recovered_state.size() == 1);
+        const auto found = recovered_state.find("switch/kailocale/kailocale.nro");
+        assert(found.has_value() && found->installed_sha256 == k_new_hash);
+        std::filesystem::remove_all(jtmp);
+    }
 
     // 5. Cancellation during download cleanly leaves target untouched and no journal behind
     http.nro_payload = new_bytes;
@@ -794,15 +851,16 @@ public:
 
 kaiupdater::WorkerEvent load_inventory(kaiupdater::AsyncWorker& worker) {
     worker.start_load_inventory();
-    std::vector<kaiupdater::WorkerEvent> events;
-    for (int i = 0; i < 200 && events.empty(); ++i) {
+    for (int i = 0; i < 200; ++i) {
+        std::vector<kaiupdater::WorkerEvent> events;
         worker.poll_events(events);
-        if (events.empty()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        for (const auto& event : events) {
+            if (event.kind == kaiupdater::WorkerEvent::Kind::InventoryLoaded) return event;
         }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    assert(!events.empty());
-    return events.front();
+    assert(false && "inventory load timed out");
+    std::abort();
 }
 
 void test_recovery_required_does_not_overwrite_state() {
@@ -862,6 +920,7 @@ struct ZipMember {
     bool override_crc = false;
     std::uint32_t lie_uncompressed = 0;
     bool lie_size = false;
+    bool raw_payload = false;
 };
 
 void append_u16(std::vector<std::uint8_t>& out, std::uint16_t v) {
@@ -894,7 +953,8 @@ std::vector<std::uint8_t> build_zip(const std::vector<ZipMember>& members) {
     std::vector<std::uint8_t> local;
     std::vector<std::uint8_t> central;
     for (const ZipMember& member : members) {
-        std::vector<std::uint8_t> payload = member.method == 8 ? deflate_raw(member.data) : member.data;
+        std::vector<std::uint8_t> payload = (member.method == 8 && !member.raw_payload)
+            ? deflate_raw(member.data) : member.data;
         const std::uint32_t crc = member.override_crc
             ? member.crc_override
             : static_cast<std::uint32_t>(::crc32(
@@ -1039,6 +1099,10 @@ void test_single_nro_zip_contract() {
         const auto res = installer.install_nro(
             status, gh, kaiupdater::AppConfig{}, state, state_path, nullptr, nullptr, 4000);
         assert(!res.ok);
+        if (res.error.find(needle) == std::string::npos) {
+            std::fprintf(stderr, "Expected ZIP error containing '%s', got '%s'\n",
+                         needle.c_str(), res.error.c_str());
+        }
         assert(res.error.find(needle) != std::string::npos);
         assert(disk_hash(target_abs) == old_hash);
         assert(!std::filesystem::exists(installer.journal_path()));
@@ -1116,6 +1180,17 @@ void test_single_nro_zip_contract() {
         stored_member("data/assets.pak", {'p'}),
     }), "", "", "Contract 1");
 
+    // An archive-open failure keeps a shareable report after staging is cleaned.
+    {
+        const std::vector<std::uint8_t> invalid_zip(32, 0);
+        expect_reject(invalid_zip, "switch/akira.nro", nro_hash, "ZIP archive open");
+        const auto report = read_text(state_path.parent_path() / "last-install-error.log");
+        assert(report.find("Expected archive size: 32") != std::string::npos);
+        assert(report.find(kaiupdater::sha256_hex(invalid_zip)) != std::string::npos);
+        assert(report.find("libzip 1.12.1, code ") != std::string::npos);
+        assert(report.find("https://") == std::string::npos);
+    }
+
     // 6. Switch 1 NRO inside an otherwise valid ZIP.
     {
         const auto sw1 = make_nro_bytes("1.0.0", false);
@@ -1168,7 +1243,7 @@ void test_single_nro_zip_contract() {
 
     // Encrypted flag is rejected before extraction.
     {
-        ZipMember locked = stored_member("switch/akira.nro", nro);
+        ZipMember locked = deflated_member("switch/akira.nro", nro);
         locked.flags = 1;
         expect_reject(build_zip({locked}), "", "", "Encrypted");
     }
@@ -1236,6 +1311,14 @@ void test_malformed_zip_corpus() {
     expect_ok(valid_deflate);
 
     std::vector<std::vector<std::uint8_t>> malformed;
+    std::vector<ZipMember> members{stored_member("switch/app.nro", nro)};
+    for (std::size_t i = 1; i < kaiupdater::ZipExtractLimits{}.max_entries; ++i) {
+        members.push_back(stored_member("dir" + std::to_string(i) + "/", {}));
+    }
+    expect_ok(build_zip(members));
+    members.push_back(stored_member("extra/", {}));
+    malformed.push_back(build_zip(members));
+
     // 1. Empty and sub-EOCD truncated buffers
     malformed.push_back({});
     malformed.push_back({0x50, 0x4b, 0x05, 0x06});
@@ -1341,7 +1424,7 @@ void test_malformed_zip_corpus() {
         malformed.push_back(std::move(z));
     }
 
-    // 7. LFH vs CD differentials: method mismatch, name mismatch, CRC mismatch, LFH offset inside CD
+    // 7. Local vs central method, name, CRC and interpretation flags, plus an invalid offset.
     {
         auto z = valid_store;
         z[8] = 8; // LFH claims deflate while CD claims store
@@ -1355,6 +1438,11 @@ void test_malformed_zip_corpus() {
     {
         auto z = valid_store;
         z[14] ^= 0xFFu; // LFH CRC differs from CD CRC while bit 3 is clear
+        malformed.push_back(std::move(z));
+    }
+    for (std::uint8_t flag : {0x01, 0x08, 0x40}) {
+        auto z = valid_store;
+        z[6] ^= flag;
         malformed.push_back(std::move(z));
     }
     {
@@ -1393,6 +1481,8 @@ void test_malformed_zip_corpus() {
     malformed.push_back(build_zip({stored_member("kaihen/bin/hen/main.nro", nro)}));
     malformed.push_back(build_zip({stored_member("switch/ evil\x7f.nro", nro)}));
     malformed.push_back(build_zip({stored_member("C:switch/app.nro", nro)}));
+    malformed.push_back(build_zip({stored_member(std::string("switch/app.nro\0suffix", 21), nro)}));
+    malformed.push_back(build_zip({stored_member("switch/\xff.nro", nro)}));
 
     // 11. Special Unix file types (FIFO, char device, socket)
     for (std::uint32_t mode : {0010000u, 0020000u, 0060000u, 0140000u}) {
@@ -1402,7 +1492,7 @@ void test_malformed_zip_corpus() {
         malformed.push_back(build_zip({special}));
     }
 
-    // 12. Overflow-safe ratio check with huge ZIP64 compressed_size * max_expansion_ratio
+    // 12. Overflow-safe ratio check, max_entries ceiling enforcement, and truncated Deflate stream
     {
         const auto zpath = tmp / "ratio.zip";
         std::vector<std::uint8_t> big(8192, 0);
@@ -1420,6 +1510,40 @@ void test_malformed_zip_corpus() {
         const auto dest = tmp / "out.nro";
         assert(!kaiupdater::extract_single_nro_from_zip(
             zpath, dest, "", "", zero_ratio, sha, sz, err));
+        assert(!std::filesystem::exists(dest));
+
+        // Overrides above the compiled ceiling are explicitly rejected.
+        kaiupdater::ZipExtractLimits too_many;
+        too_many.max_entries = kaiupdater::kMaxZipEntriesCeiling + 44;
+        assert(!kaiupdater::extract_single_nro_from_zip(
+            zpath, dest, "", "", too_many, sha, sz, err));
+        assert(err.find("ceiling") != std::string::npos);
+        assert(!std::filesystem::exists(dest));
+
+        // Deflate stream delivering all expected bytes + matching CRC-32/size but missing BFINAL/Z_STREAM_END.
+        ZipMember truncated_deflate;
+        truncated_deflate.name = "switch/app.nro";
+        truncated_deflate.method = 8;
+        truncated_deflate.raw_payload = true;
+        truncated_deflate.override_crc = true;
+        truncated_deflate.crc_override = static_cast<std::uint32_t>(
+            ::crc32(0L, reinterpret_cast<const Bytef*>(nro.data()), static_cast<uInt>(nro.size())));
+        truncated_deflate.lie_size = true;
+        truncated_deflate.lie_uncompressed = static_cast<std::uint32_t>(nro.size());
+        const auto nro_len = static_cast<std::uint16_t>(nro.size());
+        const auto nro_nlen = static_cast<std::uint16_t>(~nro_len);
+        truncated_deflate.data.push_back(0x00); // BFINAL=0, BTYPE=00 (non-final stored block)
+        truncated_deflate.data.push_back(static_cast<std::uint8_t>(nro_len & 0xFFu));
+        truncated_deflate.data.push_back(static_cast<std::uint8_t>(nro_len >> 8));
+        truncated_deflate.data.push_back(static_cast<std::uint8_t>(nro_nlen & 0xFFu));
+        truncated_deflate.data.push_back(static_cast<std::uint8_t>(nro_nlen >> 8));
+        truncated_deflate.data.insert(truncated_deflate.data.end(), nro.begin(), nro.end());
+        const auto trunc_zip = tmp / "truncated_deflate.zip";
+        write_bytes(trunc_zip, build_zip({truncated_deflate}));
+        err.clear();
+        assert(!kaiupdater::extract_single_nro_from_zip(
+            trunc_zip, dest, "switch/app.nro", nro_hash, {}, sha, sz, err));
+        assert(!err.empty());
         assert(!std::filesystem::exists(dest));
     }
 

@@ -1,88 +1,9 @@
 {
-  "generated_at": "2026-11-29T03:33:49Z",
+  "generated_at": "2026-11-29T06:34:32Z",
   "kaihen": {
     "canonical_repo_url": "https://github.com/ouncebrew/kaihen",
     "github_repo_id": 1456836355,
-    "releases": [
-      {
-        "layout": "sdcard_prefixed",
-        "optional_files": {
-          "hbmenu.nro": "4217fb0ba9d9f6e742c398f48ab870d8c315ed11f61526b419c2c0fb94234370"
-        },
-        "published_at": "2026-11-28T17:51:38Z",
-        "required_files": {
-          "kaihen/bin/game/main": "b988d45167ac52e1fa777fe71fcde1a21c92d29512f0540c1f7402a3462e161e",
-          "kaihen/bin/hen/main": "fe6688971179fbec6961df8ce3e47a7a5eda6b3730b3383190bc9ba78a621511",
-          "kaihen/bin/ro/main": "cf0b7c22816b1b2edd4901f82dcedf61a6699ee050e6c4092ea0b32588c0d952"
-        },
-        "tag": "20261128.1"
-      },
-      {
-        "layout": "sdcard_prefixed",
-        "optional_files": {
-          "hbmenu.nro": "277d3a741c2c5e23323dc85602075eca67ea103c4d7179a877e7c0a59360c2be"
-        },
-        "published_at": "2026-11-28T16:59:42Z",
-        "required_files": {
-          "kaihen/bin/game/main": "b988d45167ac52e1fa777fe71fcde1a21c92d29512f0540c1f7402a3462e161e",
-          "kaihen/bin/hen/main": "607b33247c099ddad93f28e70b5cc73ca5a4c13911c1b5189e131e5e9ee0e8a1",
-          "kaihen/bin/ro/main": "cf0b7c22816b1b2edd4901f82dcedf61a6699ee050e6c4092ea0b32588c0d952"
-        },
-        "tag": "20261128"
-      },
-      {
-        "layout": "sdcard_prefixed",
-        "optional_files": {
-          "hbmenu.nro": "7d7d6ae826c5744e5ca075480837798dfb1f15b82146d98b1457668b10e401da"
-        },
-        "published_at": "2026-11-27T04:30:02Z",
-        "required_files": {
-          "kaihen/bin/game/main": "b988d45167ac52e1fa777fe71fcde1a21c92d29512f0540c1f7402a3462e161e",
-          "kaihen/bin/hen/main": "10bd5c8e702d88c821f6a3af1e0d37668ce9f0649f0005d745a45c05196dffce",
-          "kaihen/bin/ro/main": "22f7954c015ec144bb3bc5d57fea592685156940b0b4d4f3b9d53cb1588644ea"
-        },
-        "tag": "20261127.1"
-      },
-      {
-        "layout": "sdcard_prefixed",
-        "optional_files": {
-          "hbmenu.nro": "a9c050d40529d760de4d630f4682726313a1e382f65a0bd736c2e043a7cd0317"
-        },
-        "published_at": "2026-11-27T03:40:27Z",
-        "required_files": {
-          "kaihen/bin/game/main": "b988d45167ac52e1fa777fe71fcde1a21c92d29512f0540c1f7402a3462e161e",
-          "kaihen/bin/hen/main": "10bd5c8e702d88c821f6a3af1e0d37668ce9f0649f0005d745a45c05196dffce",
-          "kaihen/bin/ro/main": "22f7954c015ec144bb3bc5d57fea592685156940b0b4d4f3b9d53cb1588644ea"
-        },
-        "tag": "20261127"
-      },
-      {
-        "layout": "flat_legacy",
-        "optional_files": {
-          "hbmenu.nro": "1a6c34c007577544aa4ace67adf405d9a740d509e2c0c4a2f3dcc9ad3514edff"
-        },
-        "published_at": "2026-11-17T04:29:46Z",
-        "required_files": {
-          "game/main": "cd57628d91f11784085c858438fb392add20c6126bf7411c43d5a3dc83048874",
-          "hen/main": "b4f161e36482d50de006b3caee909eb8413a42b6593a602324cface3d2a5ead9",
-          "ro/main": "2e577a4c680a3ba580bcda2f8d41ada443cb33cad79e06230ce4bcf6700661b7"
-        },
-        "tag": "20261117.1"
-      },
-      {
-        "layout": "flat_legacy",
-        "optional_files": {
-          "hbmenu.nro": "841076effa432d7e2aabc1b7e3368992afc07605090dc78631e06fadb82c0999"
-        },
-        "published_at": "2026-11-17T03:10:12Z",
-        "required_files": {
-          "game/main": "cd57628d91f11784085c858438fb392add20c6126bf7411c43d5a3dc83048874",
-          "hen/main": "b4f161e36482d50de006b3caee909eb8413a42b6593a602324cface3d2a5ead9",
-          "ro/main": "2e577a4c680a3ba580bcda2f8d41ada443cb33cad79e06230ce4bcf6700661b7"
-        },
-        "tag": "20261117b"
-      }
-    ],
+    "releases": [],
     "repo_slug": "ouncebrew/kaihen"
   },
   "packages": [
@@ -346,6 +267,38 @@
       "release_title": "Chocolate Doom for Switch 2 (20261114)",
       "repo_slug": "kurumuz/chocolate-doom-nx",
       "title": "Chocolate-Doom"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/shodowlo/chromium-nx/releases/download/v0.2.0/chromium-nx2.nro",
+        "id": 769175992,
+        "name": "chromium-nx2.nro",
+        "sha256": "68652106987d72abd3423b43fff5e4d5f1499ff167e8197c178559e49f0aeab2",
+        "size": 39704030,
+        "updated_at": "2026-11-19T20:35:35Z",
+        "upstream_digest_verified": true
+      },
+      "author": "shodowlo",
+      "canonical_repo_url": "https://github.com/shodowlo/chromium-nx",
+      "channel": "stable",
+      "default_target_rel": "switch/chromium-nx/chromium-nx2.nro",
+      "github_repo_id": 1413082289,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T05:49:34Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "0.2.0",
+      "normalized_author": "shodowlo",
+      "normalized_title": "chromium nx",
+      "oun0_version": 1,
+      "package_id": "chromium-nx2",
+      "platform": "switch2",
+      "published_at": "2026-11-19T20:38:40Z",
+      "release_id": 451898941,
+      "release_tag": "v0.2.0",
+      "release_title": "Chromium NX 0.2.0 - Switch 2 support",
+      "repo_slug": "shodowlo/chromium-nx",
+      "title": "Chromium NX"
     },
     {
       "abi_revision": 1,
@@ -735,6 +688,38 @@
       "release_title": "JKSV-NS2 1.0.1",
       "repo_slug": "Aster145/JKSV-NS2",
       "title": "JKSV-NS2"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/BlafKing/KaiDump/releases/download/1.1.1/KaiDump.nro",
+        "id": 806401403,
+        "name": "KaiDump.nro",
+        "sha256": "262a9d38cf2ac8ffc7e4ac79058685c9875fc46223d3a87e31ca4fba832036b0",
+        "size": 19840553,
+        "updated_at": "2026-11-28T23:42:05Z",
+        "upstream_digest_verified": true
+      },
+      "author": "TomDom",
+      "canonical_repo_url": "https://github.com/BlafKing/KaiDump",
+      "channel": "stable",
+      "default_target_rel": "switch/KaiDump/KaiDump.nro",
+      "github_repo_id": 1463288260,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T05:49:34Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "1.1.1",
+      "normalized_author": "tomdom",
+      "normalized_title": "kaidump",
+      "oun0_version": 1,
+      "package_id": "kaidump",
+      "platform": "switch2",
+      "published_at": "2026-11-28T23:42:12Z",
+      "release_id": 461941229,
+      "release_tag": "1.1.1",
+      "release_title": "KaiDump 1.1.1",
+      "repo_slug": "BlafKing/KaiDump",
+      "title": "KaiDump"
     },
     {
       "abi_revision": 1,
@@ -1279,6 +1264,38 @@
       "release_title": "NHSE 4.2.0",
       "repo_slug": "sh00kapic/nhse",
       "title": "NHSE"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/byizmysh/nx2-brerun/releases/download/v0.7.0/nx2-brerun-v0.7.0.nro",
+        "id": 799634688,
+        "name": "nx2-brerun-v0.7.0.nro",
+        "sha256": "e5321a71532e705bcb8aab2da8792a8bca625335ba320fea90e5a2ddbea67f58",
+        "size": 31969196,
+        "updated_at": "2026-11-27T08:29:42Z",
+        "upstream_digest_verified": true
+      },
+      "author": "IZ2S",
+      "canonical_repo_url": "https://github.com/byizmysh/nx2-brerun",
+      "channel": "stable",
+      "default_target_rel": "switch/nx2-brerun/nx2-brerun.nro",
+      "github_repo_id": 1473471962,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T05:49:34Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "0.7.0",
+      "normalized_author": "iz2s",
+      "normalized_title": "nx2 brerun",
+      "oun0_version": 1,
+      "package_id": "nx2-brerun",
+      "platform": "switch2",
+      "published_at": "2026-11-27T07:51:01Z",
+      "release_id": 460298507,
+      "release_tag": "v0.7.0",
+      "release_title": "NX2 BreRun 0.7.0",
+      "repo_slug": "byizmysh/nx2-brerun",
+      "title": "NX2 BreRun"
     },
     {
       "abi_revision": 1,
@@ -2089,6 +2106,38 @@
       "release_title": "Vita3K-nx2 v1.4.1 (Nintendo Switch 2)",
       "repo_slug": "davidkalil10/Vita3K-nx2",
       "title": "Vita3K"
+    },
+    {
+      "abi_revision": 1,
+      "asset": {
+        "download_url": "https://github.com/thedavidweng/wiliwili-plus/releases/download/v1.6.3/wiliwili-plus.nro",
+        "id": 807363373,
+        "name": "wiliwili-plus.nro",
+        "sha256": "4170ab02530cdf7bc9869d04bc6e7c403af91431c119525eb839fdc3dd9eb157",
+        "size": 42032383,
+        "updated_at": "2026-11-29T06:29:57Z",
+        "upstream_digest_verified": true
+      },
+      "author": "thedavidweng (NS2), xfangfang and contributors",
+      "canonical_repo_url": "https://github.com/thedavidweng/wiliwili-plus",
+      "channel": "stable",
+      "default_target_rel": "switch/wiliwili-plus/wiliwili-plus.nro",
+      "github_repo_id": 1469714884,
+      "install_type": "nro",
+      "last_verified_at": "2026-11-29T06:34:32Z",
+      "nacp_lang_slot": 0,
+      "nacp_version": "1.6.3",
+      "normalized_author": "thedavidweng (ns2), xfangfang and contributors",
+      "normalized_title": "wiliwili-plus",
+      "oun0_version": 1,
+      "package_id": "wiliwili-plus",
+      "platform": "switch2",
+      "published_at": "2026-11-29T06:33:59Z",
+      "release_id": 462122010,
+      "release_tag": "v1.6.3",
+      "release_title": "wiliwili-plus v1.6.3",
+      "repo_slug": "thedavidweng/wiliwili-plus",
+      "title": "wiliwili-plus"
     }
   ],
   "schema_version": 1

@@ -97,30 +97,7 @@ def _kaihen() -> dict:
         "repo_slug": "ouncebrew/kaihen",
         "github_repo_id": 9,
         "canonical_repo_url": "https://github.com/ouncebrew/kaihen",
-        "releases": [
-            {
-                "tag": "20261117.1",
-                "published_at": "2026-11-17T00:00:00Z",
-                "layout": "flat_legacy",
-                "required_files": {
-                    "game/main": SHA,
-                    "hen/main": SHA,
-                    "ro/main": SHA,
-                },
-                "optional_files": {"hbmenu.nro": SHA_B},
-            },
-            {
-                "tag": "20261123",
-                "published_at": "2026-11-23T00:00:00Z",
-                "layout": "sdcard_prefixed",
-                "required_files": {
-                    "kaihen/bin/game/main": SHA,
-                    "kaihen/bin/hen/main": SHA,
-                    "kaihen/bin/ro/main": SHA,
-                },
-                "optional_files": {"hbmenu.nro": SHA_B},
-            },
-        ],
+        "releases": [],
     }
 
 
@@ -150,6 +127,8 @@ class EligibilityTests(unittest.TestCase):
         self.assertTrue(is_protected_sd_path("hbmenu.nro"))
         self.assertTrue(is_protected_sd_path("switch/hbmenu.nro"))
         self.assertTrue(is_protected_sd_path("switch/KaiUpdater/KaiUpdater.nro"))
+        self.assertTrue(is_protected_sd_path("switch/kaiupdater/kaiupdater.nro"))
+        self.assertTrue(is_protected_sd_path("switch/KaiUpdater/KaiUpdater.nro", "switch/custom/updater.nro"))
         self.assertFalse(is_protected_sd_path("switch/Example/Example.nro"))
         self.assertTrue(is_authorized_nro_target("switch/App.nro"))
         self.assertTrue(is_authorized_nro_target("sdmc:/switch/App/App.nro"))
@@ -159,7 +138,7 @@ class EligibilityTests(unittest.TestCase):
 
 
 class CatalogDocumentTests(unittest.TestCase):
-    def test_valid_nro_zip_and_kaihen_fingerprints(self) -> None:
+    def test_valid_nro_and_zip_catalog(self) -> None:
         document = _catalog([_package(), _zip_package()])
         self.assertEqual(validate_catalog(document), [])
 
@@ -231,19 +210,10 @@ class CatalogDocumentTests(unittest.TestCase):
             errors = validate_catalog(_catalog([package]))
             self.assertTrue(errors, member)
 
-    def test_bootstrap_and_partial_core_forbidden_in_kaihen_maps(self) -> None:
-        for field in ("required_files", "optional_files"):
-            document = _catalog([])
-            document["kaihen"]["releases"][0][field]["kaihen/bootstrap.bin"] = SHA
-            errors = validate_catalog(document)
-            self.assertTrue(any("bootstrap.bin" in item for item in errors), errors)
-
-        for index in (0, 1):
-            partial = _catalog([])
-            first_key = next(iter(partial["kaihen"]["releases"][index]["required_files"]))
-            del partial["kaihen"]["releases"][index]["required_files"][first_key]
-            errors = validate_catalog(partial)
-            self.assertTrue(any("required_files" in item for item in errors), errors)
+    def test_rejects_publishing_kaihen_release_fingerprints(self) -> None:
+        document = _catalog()
+        document["kaihen"]["releases"] = [{"tag": "20261127"}]
+        self.assertTrue(any("kaihen.releases" in error for error in validate_catalog(document)))
 
     def test_uniform_eligibility_rejection(self) -> None:
         cases = [
