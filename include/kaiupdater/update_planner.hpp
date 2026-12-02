@@ -64,7 +64,7 @@ AssetMatchResult match_custom_release_assets(const RepositoryEntry& entry, std::
 ManagedAppStatus resolve_app_status(
     const LocalInventoryItem& local,
     const ReleaseFetchResult& fetch,
-    std::string_view self_nro_rel_path = "switch/KaiUpdater/KaiUpdater.nro");
+    std::string_view self_nro_rel_path = "switch/kaiupdater/kaiupdater.nro");
 
 ManagedAppStatus resolve_catalog_status(const LocalInventoryItem& local,
                                         const CatalogPackageRecord& pkg, bool fresh);

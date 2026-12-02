@@ -6,7 +6,7 @@
 
 ## Context
 
-Interrupting a direct write to an `.nro` on SD (`sdmc:/`) can leave a truncated or corrupted binary, and overwriting `kaiHEN`, `hbmenu.nro`, or the running `KaiUpdater.nro` can break homebrew boot or crash mid-execution.
+Interrupting a direct write to an `.nro` on SD (`sdmc:/`) can leave a truncated or corrupted binary, and overwriting `kaiHEN`, `hbmenu.nro`, or the running `kaiupdater.nro` can break homebrew boot or crash mid-execution.
 
 ## Decision
 

@@ -33,9 +33,10 @@ public:
     bool load(const std::filesystem::path& path, std::string& out_error);
     bool save(const std::filesystem::path& path, std::string& out_error) const;
 
-    std::optional<InstallationRecord> find(const std::string& canonical_target_rel) const;
-    void upsert(InstallationRecord record);
-    void remove(const std::string& canonical_target_rel);
+    std::optional<InstallationRecord> find(const std::string& canonical_target_rel,
+                                           bool allow_case_fold = false) const;
+    void upsert(InstallationRecord record, bool replace_case_equivalent = false);
+    void remove(const std::string& canonical_target_rel, bool remove_case_equivalent = false);
     /// Copies records from `other` that this store does not already contain.
     void merge_missing_from(const InstallStateStore& other);
 

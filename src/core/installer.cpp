@@ -277,6 +277,7 @@ bool file_matches_sha256(const std::filesystem::path& path, const std::string& e
 }
 
 bool persist_state_record(const TransactionJournal& j,
+                          const std::filesystem::path& sdmc_root,
                           InstallStateStore* state,
                           const std::filesystem::path* state_path,
                           std::string& out_error) {
@@ -303,7 +304,8 @@ bool persist_state_record(const TransactionJournal& j,
     rec.installed_paths = {j.canonical_target_rel};
     rec.installed_sha256 = j.staged_sha256;
     rec.installed_at = j.installed_at;
-    state->upsert(std::move(rec));
+    const bool replace_case_equivalent = count_physical_case_matches(sdmc_root, j.canonical_target_rel) <= 1;
+    state->upsert(std::move(rec), replace_case_equivalent);
     return state->save(*state_path, out_error);
 }
 
@@ -589,7 +591,7 @@ RecoveryOutcome TransactionInstaller::recover_pending_transactions(InstallStateS
 
     if (klass == TargetClass::Staged) {
         std::string state_err;
-        if (!persist_state_record(j, state, state_path, state_err)) {
+        if (!persist_state_record(j, sdmc_root_, state, state_path, state_err)) {
             out.status = RecoveryStatus::Failed;
             out.recovery_required = true;
             out.error = "Promoted binary verified, but state save failed: " + state_err;
@@ -1081,7 +1083,7 @@ InstallResult TransactionInstaller::install_nro(const ManagedAppStatus& app,
     }
 
     std::string state_err;
-    if (!persist_state_record(j, &state, &state_path, state_err)) {
+    if (!persist_state_record(j, sdmc_root_, &state, &state_path, state_err)) {
         // Preserve backup and Promoted journal so startup recovery can commit state.json or restore.
         res.recovery_required = true;
         res.error = "State persistence failed (backup and journal preserved): " + state_err;

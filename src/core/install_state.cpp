@@ -197,25 +197,48 @@ bool InstallStateStore::save(const std::filesystem::path& path, std::string& out
     return ok;
 }
 
-std::optional<InstallationRecord> InstallStateStore::find(const std::string& canonical_target_rel) const {
-    const auto it = records_.find(target_key(canonical_target_rel));
-    if (it == records_.end()) {
+std::optional<InstallationRecord> InstallStateStore::find(const std::string& canonical_target_rel,
+                                                          bool allow_case_fold) const {
+    const std::string key = target_key(canonical_target_rel);
+    const auto it = records_.find(key);
+    if (it != records_.end()) {
+        return it->second;
+    }
+    if (!allow_case_fold || key.empty()) {
         return std::nullopt;
     }
-    return it->second;
+    const InstallationRecord* match = nullptr;
+    for (const auto& [k, rec] : records_) {
+        if (equal_ignore_ascii_case(k, key)) {
+            if (match != nullptr) return std::nullopt; // Ambiguous case variants in store
+            match = &rec;
+        }
+    }
+    return match ? std::optional<InstallationRecord>(*match) : std::nullopt;
 }
 
-void InstallStateStore::upsert(InstallationRecord record) {
+void InstallStateStore::upsert(InstallationRecord record, bool replace_case_equivalent) {
     const std::string id = target_key(record.canonical_target_rel.empty() ? record.target_path :
                                      record.canonical_target_rel);
     if (id.empty()) return;
+    if (replace_case_equivalent) {
+        std::erase_if(records_, [&](const auto& item) {
+            return item.first != id && equal_ignore_ascii_case(item.first, id);
+        });
+    }
     record.canonical_target_rel = id;
     record.target_path = id;
     records_.insert_or_assign(id, std::move(record));
 }
 
-void InstallStateStore::remove(const std::string& canonical_target_rel) {
-    records_.erase(target_key(canonical_target_rel));
+void InstallStateStore::remove(const std::string& canonical_target_rel, bool remove_case_equivalent) {
+    const std::string key = target_key(canonical_target_rel);
+    records_.erase(key);
+    if (remove_case_equivalent && !key.empty()) {
+        std::erase_if(records_, [&](const auto& item) {
+            return equal_ignore_ascii_case(item.first, key);
+        });
+    }
 }
 
 void InstallStateStore::merge_missing_from(const InstallStateStore& other) {

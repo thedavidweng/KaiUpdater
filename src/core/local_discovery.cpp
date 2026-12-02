@@ -180,7 +180,8 @@ bool matches_identity(const NroMetadata& nro, const CatalogPackageRecord& pkg) {
 
 bool SourceBinding::can_restore_upstream() const {
     return !original_package_id.empty() &&
-           (package_id != original_package_id || github_repo_id != original_github_repo_id || repo_slug != original_repo_slug);
+           (package_id != original_package_id || github_repo_id != original_github_repo_id ||
+            !equal_ignore_ascii_case(repo_slug, original_repo_slug));
 }
 
 bool SourceBindingStore::load(const std::filesystem::path& path, std::string& error) {
@@ -316,6 +317,7 @@ std::vector<LocalInventoryItem> discover_local_inventory(
     const InstallStateStore& state, std::string_view self_nro_rel_path,
     bool force_rehash, const std::function<void(std::size_t, std::size_t)>& progress) {
     std::set<std::string> targets;
+    std::map<std::string, std::vector<std::string>> disk_by_lower;
     const auto eligible = [&](const std::string& rel) {
         return is_authorized_v1_nro_target(rel, self_nro_rel_path) && is_eligible_component(rel);
     };
@@ -328,14 +330,51 @@ std::vector<LocalInventoryItem> discover_local_inventory(
             if (filename.starts_with('.') || is_protected_path(rel, self_nro_rel_path)) continue;
             std::error_code entry_ec;
             const auto status = it->symlink_status(entry_ec);
-            if (std::filesystem::is_regular_file(status) && eligible(rel)) targets.insert(rel);
+            if (std::filesystem::is_regular_file(status) && eligible(rel)) {
+                if (targets.insert(rel).second) {
+                    disk_by_lower[ascii_lower_copy(rel)].push_back(rel);
+                }
+            }
             if (descend && std::filesystem::is_directory(status)) visit(visit, it->path(), rel + "/", false);
         }
     };
     scan(scan, root / "switch", "switch/", true);
-    for (const auto& [rel, binding] : bindings.entries) targets.insert(rel);
+
+    const auto has_case_sibling = [&](const std::string& rel) {
+        const auto it = disk_by_lower.find(ascii_lower_copy(rel));
+        return it != disk_by_lower.end() && it->second.size() > 1;
+    };
+    const auto is_unbound = [&](const std::string& rel) {
+        if (bindings.unbound_targets.contains(rel)) return true;
+        if (has_case_sibling(rel)) return false;
+        return std::ranges::any_of(bindings.unbound_targets, [&](const auto& u) {
+            return equal_ignore_ascii_case(u, rel);
+        });
+    };
+    std::set<std::string> target_lowers;
+    for (const auto& t : targets) target_lowers.insert(ascii_lower_copy(t));
+    const auto add_persisted_target = [&](const std::string& rel) {
+        if (targets.contains(rel)) return;
+        const std::string low = ascii_lower_copy(rel);
+        const auto disk_it = disk_by_lower.find(low);
+        if (disk_it != disk_by_lower.end()) {
+            if (disk_it->second.size() == 1 && !bindings.entries.contains(disk_it->second.front())) {
+                // Single physical file on disk with a case-only spelling difference; do not create a duplicate row.
+                return;
+            }
+            if (disk_it->second.size() > 1) {
+                // Distinct physical case-variant files coexist on a case-sensitive host; never conflate.
+                targets.insert(rel);
+                return;
+            }
+        }
+        if (target_lowers.contains(low)) return;
+        targets.insert(rel);
+        target_lowers.insert(low);
+    };
+    for (const auto& [rel, binding] : bindings.entries) add_persisted_target(rel);
     for (const auto& [key, entry] : custom_repos.entries) {
-        if (!bindings.unbound_targets.contains(key.first)) targets.insert(key.first);
+        if (!is_unbound(key.first)) add_persisted_target(key.first);
     }
 
     auto cached = load_hashes(hash_cache_path);
@@ -343,6 +382,7 @@ std::vector<LocalInventoryItem> discover_local_inventory(
     std::vector<LocalInventoryItem> out;
     if (progress) progress(0, targets.size());
     for (const auto& rel : targets) {
+        const bool fold = !has_case_sibling(rel);
         LocalInventoryItem local;
         local.entry.id = rel;
         local.entry.canonical_target_rel = rel;
@@ -357,7 +397,15 @@ std::vector<LocalInventoryItem> discover_local_inventory(
                 const auto time = std::filesystem::last_write_time(path, ec);
                 const auto ticks = static_cast<std::int64_t>(time.time_since_epoch().count());
                 if (!ec) {
-                    const auto previous = cached.find(rel);
+                    auto previous = cached.find(rel);
+                    if (previous == cached.end() && fold) {
+                        for (auto it = cached.begin(); it != cached.end(); ++it) {
+                            if (equal_ignore_ascii_case(it->first, rel)) {
+                                previous = it;
+                                break;
+                            }
+                        }
+                    }
                     if (!force_rehash && previous != cached.end() &&
                         previous->second.size == size && previous->second.mtime == ticks) {
                         next.emplace(rel, previous->second);
@@ -377,7 +425,7 @@ std::vector<LocalInventoryItem> discover_local_inventory(
                 }
             }
         }
-        if (const auto record = state.find(rel)) {
+        if (const auto record = state.find(rel, fold)) {
             local.state_valid = !local.disk_sha256.empty() && record->installed_sha256 == local.disk_sha256;
             local.state_invalidated_externally = !local.state_valid;
             if (local.state_valid) local.record = record;

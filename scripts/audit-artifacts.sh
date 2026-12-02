@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-NRO_PATH="dist/sd/switch/KaiUpdater/KaiUpdater.nro"
+NRO_PATH="dist/sd/switch/kaiupdater/kaiupdater.nro"
 ELF_PATH="build/KaiUpdater.elf"
 MAP_PATH="build/KaiUpdater.map"
 CATALOG_PATH="catalog/v1/catalog.json"

@@ -21,6 +21,7 @@ _PROTECTED_PREFIXES = (
     "bootloader",
     "hbmenu.nro",
     "switch/hbmenu.nro",
+    "switch/kaiupdater/kaiupdater.nro",
     "config/kaiupdater",
 )
 
@@ -90,7 +91,7 @@ def _has_prefix(lower: str, prefix: str) -> bool:
 
 def is_protected_sd_path(
     raw_or_rel_path: str,
-    self_nro_rel: str = "switch/KaiUpdater/KaiUpdater.nro",
+    self_nro_rel: str = "switch/kaiupdater/kaiupdater.nro",
 ) -> bool:
     """True for Protected Paths and for inputs that fail SD normalization.
 

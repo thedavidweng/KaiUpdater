@@ -50,6 +50,17 @@ struct GitHubSource {
 bool is_valid_release_tag(std::string_view tag);
 std::optional<GitHubSource> parse_github_source(std::string_view input);
 
+/// ASCII case-folding helpers for FAT32/exFAT SD paths and GitHub owner/repo slugs.
+std::string ascii_lower_copy(std::string_view s);
+bool equal_ignore_ascii_case(std::string_view a, std::string_view b);
+
+/// Counts distinct physical regular files under `sdmc_root` whose normalized
+/// relative path matches `canonical_rel` ignoring ASCII case (never following
+/// symlinks). Returns 0 or 1 on FAT32/exFAT/case-insensitive filesystems, and
+/// >=2 only on case-sensitive filesystems where distinct case-variant files coexist.
+std::size_t count_physical_case_matches(const std::filesystem::path& sdmc_root,
+                                        std::string_view canonical_rel);
+
 /// Normalizes a configured path ("sdmc:/switch/App/App.nro" or "/switch/App/App.nro")
 /// into a clean relative path ("switch/App/App.nro"). Rejects non-sdmc schemes,
 /// ".." traversal, empty paths, and backslashes.
@@ -63,14 +74,14 @@ std::filesystem::path resolve_sdmc_path(std::string_view canonical_rel,
 bool has_safe_sdmc_path(const std::filesystem::path& path, const std::filesystem::path& root);
 
 /// Returns true if `raw_or_rel_path` targets a Protected Path (kaihen, atmosphere,
-/// bootloader, hbmenu.nro, system schemes, or self_nro_rel_path).
+/// bootloader, hbmenu.nro, system schemes, canonical kaiupdater.nro, or self_nro_rel_path).
 bool is_protected_path(std::string_view raw_or_rel_path,
-                       std::string_view self_nro_rel_path = "switch/KaiUpdater/KaiUpdater.nro");
+                       std::string_view self_nro_rel_path = "switch/kaiupdater/kaiupdater.nro");
 
-/// Returns true iff `raw_or_rel_path` is an authorized v0.1.0 NRO destination:
+/// Returns true iff `raw_or_rel_path` is an authorized v1 NRO destination:
 /// normalized under "switch/", ending with ".nro", and not a Protected Path.
 bool is_authorized_v1_nro_target(std::string_view raw_or_rel_path,
-                                 std::string_view self_nro_rel_path = "switch/KaiUpdater/KaiUpdater.nro");
+                                 std::string_view self_nro_rel_path = "switch/kaiupdater/kaiupdater.nro");
 
 bool parse_repos_json(std::string_view json,
                       std::vector<RepositoryEntry>& out_entries,

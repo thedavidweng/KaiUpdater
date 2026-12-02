@@ -368,14 +368,71 @@ void test_safety_rejections_and_cancellation() {
     assert(!sw1_res.ok && sw1_res.error.find("Switch 2") != std::string::npos);
     assert(disk_hash(target_abs) == old_hash);
 
-    // 4. Unauthorized & Protected destinations refused
-    auto unauth_entry = entry;
-    unauth_entry.target = "sdmc:/Demo.nro";
-    unauth_entry.canonical_target_rel = "Demo.nro";
-    auto unauth_status = make_app_status(unauth_entry, "", "", "v0.2.0", new_bytes, false);
-    const auto unauth_res = installer.install_nro(
-        unauth_status, gh, kaiupdater::AppConfig{}, state, state_path, nullptr, nullptr, 1000);
-    assert(!unauth_res.ok);
+    // 4. Unauthorized & Protected destinations (including legacy and lowercase KaiUpdater case variants) refused
+    for (const char* blocked : {"Demo.nro", "switch/KaiUpdater/KaiUpdater.nro", "switch/kaiupdater/kaiupdater.nro"}) {
+        auto unauth_entry = entry;
+        unauth_entry.target = std::string("sdmc:/") + blocked;
+        unauth_entry.canonical_target_rel = blocked;
+        auto unauth_status = make_app_status(unauth_entry, "", "", "v0.2.0", new_bytes, false);
+        const auto unauth_res = installer.install_nro(
+            unauth_status, gh, kaiupdater::AppConfig{}, state, state_path, nullptr, nullptr, 1000);
+        assert(!unauth_res.ok);
+    }
+
+    // 4b. Interrupted Promoted journal with new-case target cleanly replaces old-case state record with no journal loss
+    {
+        const auto jtmp = std::filesystem::temp_directory_path() / "kaiupdater_test_case_journal";
+        std::filesystem::remove_all(jtmp);
+        const auto jsdmc = jtmp / "sdmc";
+        const auto jstate_path = jsdmc / "config/kaiupdater/state.json";
+        const auto k_old = make_nro_bytes("0.1.0");
+        const auto k_new = make_nro_bytes("0.2.0");
+        const auto k_old_hash = kaiupdater::sha256_hex(k_old);
+        const auto k_new_hash = kaiupdater::sha256_hex(k_new);
+        write_bytes(jsdmc / "switch/kailocale/kailocale.nro", k_old);
+
+        kaiupdater::InstallStateStore jstate;
+        kaiupdater::InstallationRecord old_rec;
+        old_rec.repo = "thedavidweng/kailocale";
+        old_rec.canonical_target_rel = "switch/KaiLocale/KaiLocale.nro";
+        old_rec.target_path = old_rec.canonical_target_rel;
+        old_rec.installed_sha256 = k_old_hash;
+        old_rec.installed_paths = {old_rec.canonical_target_rel};
+        jstate.upsert(old_rec);
+        std::string jerr;
+        assert(jstate.save(jstate_path, jerr));
+
+        kaiupdater::RepositoryEntry kentry;
+        kentry.id = "switch/kailocale/kailocale.nro";
+        kentry.name = "KaiLocale";
+        kentry.repo = "thedavidweng/KaiLocale";
+        kentry.asset = "Demo.nro";
+        kentry.target = "sdmc:/switch/kailocale/kailocale.nro";
+        kentry.canonical_target_rel = "switch/kailocale/kailocale.nro";
+        kentry.sha256_asset = "SHA256SUMS";
+
+        FakeHttpClient khttp;
+        khttp.nro_payload = k_new;
+        khttp.sums_body = k_new_hash + "  Demo.nro\n";
+        kaiupdater::GitHubClient kgh(khttp);
+        kaiupdater::TransactionInstaller kinst(jsdmc);
+        const auto kstatus = make_app_status(kentry, "0.1.0", k_old_hash, "v0.2.0", k_new, true);
+        const auto interrupted = kinst.install_nro(
+            kstatus, kgh, kaiupdater::AppConfig{}, jstate, jstate_path, nullptr, nullptr, 1500,
+            kaiupdater::InstallFaultPoint::AfterPromotedBeforeStateSave);
+        assert(!interrupted.ok && interrupted.recovery_required);
+        assert(kinst.has_unresolved_journal());
+
+        kaiupdater::InstallStateStore recovered_state;
+        assert(recovered_state.load(jstate_path, jerr));
+        const auto rec_out = kinst.recover_pending_transactions(&recovered_state, &jstate_path);
+        assert(rec_out.status == kaiupdater::RecoveryStatus::Recovered && !rec_out.recovery_required);
+        assert(!kinst.has_unresolved_journal());
+        assert(recovered_state.size() == 1);
+        const auto found = recovered_state.find("switch/kailocale/kailocale.nro");
+        assert(found.has_value() && found->installed_sha256 == k_new_hash);
+        std::filesystem::remove_all(jtmp);
+    }
 
     // 5. Cancellation during download cleanly leaves target untouched and no journal behind
     http.nro_payload = new_bytes;

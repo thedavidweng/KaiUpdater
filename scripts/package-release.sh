@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-NRO_PATH="dist/sd/switch/KaiUpdater/KaiUpdater.nro"
+NRO_PATH="dist/sd/switch/kaiupdater/kaiupdater.nro"
 ELF_PATH="build/KaiUpdater.elf"
 RELEASE_DIR="dist/release"
 DEBUG_DIR="dist/debug"
@@ -18,14 +18,14 @@ DEBUG_ELF_NAME="KaiUpdater-v${VERSION}.elf"
 rm -rf "$RELEASE_DIR" "$DEBUG_DIR"
 mkdir -p "$RELEASE_DIR" "$DEBUG_DIR"
 
-cp -f "$NRO_PATH" "$RELEASE_DIR/KaiUpdater.nro"
+cp -f "$NRO_PATH" "$RELEASE_DIR/kaiupdater.nro"
 cp -f "$ELF_PATH" "$DEBUG_DIR/$DEBUG_ELF_NAME"
 cp LICENSE THIRD_PARTY_NOTICES.md "$RELEASE_DIR/"
 cp -R LICENSES "$RELEASE_DIR/"
 mkdir -p "$RELEASE_DIR/assets/fonts"
 cp -f assets/fonts/OFL-1.1.txt "$RELEASE_DIR/assets/fonts/OFL-1.1.txt"
 
-python3 - "$RELEASE_DIR/KaiUpdater.nro" "$RELEASE_DIR/$SD_ZIP_NAME" "$DEBUG_DIR/$DEBUG_ELF_NAME" "$RELEASE_DIR/BUILDINFO.json" "$VERSION" << 'PY'
+python3 - "$RELEASE_DIR/kaiupdater.nro" "$RELEASE_DIR/$SD_ZIP_NAME" "$DEBUG_DIR/$DEBUG_ELF_NAME" "$RELEASE_DIR/BUILDINFO.json" "$VERSION" << 'PY'
 import datetime
 import hashlib
 import json
@@ -63,7 +63,7 @@ with open(nro_path, "rb") as f:
     nro_bytes = f.read()
 
 with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-    zi = zipfile.ZipInfo("switch/KaiUpdater/KaiUpdater.nro", date_time=zip_dt)
+    zi = zipfile.ZipInfo("switch/kaiupdater/kaiupdater.nro", date_time=zip_dt)
     zi.create_system = 3
     zi.external_attr = 0o644 << 16
     zi.compress_type = zipfile.ZIP_DEFLATED
@@ -71,8 +71,8 @@ with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compressle
 
 with zipfile.ZipFile(zip_path, "r") as zf:
     names = zf.namelist()
-    assert names == ["switch/KaiUpdater/KaiUpdater.nro"], f"Unexpected SD zip layout: {names}"
-    assert zf.read("switch/KaiUpdater/KaiUpdater.nro") == nro_bytes, "SD zip NRO payload mismatch"
+    assert names == ["switch/kaiupdater/kaiupdater.nro"], f"Unexpected SD zip layout: {names}"
+    assert zf.read("switch/kaiupdater/kaiupdater.nro") == nro_bytes, "SD zip NRO payload mismatch"
 
 with open("UPSTREAM.json", "r", encoding="utf-8") as f:
     upstream = json.load(f)
@@ -114,14 +114,14 @@ buildinfo = {
     "portlib_packages": portlibs,
     "vendored_libraries": upstream["vendored_libraries"],
     "artifacts": {
-        "KaiUpdater.nro": {
+        "kaiupdater.nro": {
             "size_bytes": os.path.getsize(nro_path),
             "sha256": sha256_file(nro_path),
         },
         os.path.basename(zip_path): {
             "size_bytes": os.path.getsize(zip_path),
             "sha256": sha256_file(zip_path),
-            "entries": ["switch/KaiUpdater/KaiUpdater.nro"],
+            "entries": ["switch/kaiupdater/kaiupdater.nro"],
         },
     },
     "debug_symbols": {
@@ -143,10 +143,10 @@ PY
 (
     cd "$RELEASE_DIR"
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum BUILDINFO.json "$SD_ZIP_NAME" KaiUpdater.nro LICENSE THIRD_PARTY_NOTICES.md LICENSES/* assets/fonts/OFL-1.1.txt > SHA256SUMS
+        sha256sum BUILDINFO.json "$SD_ZIP_NAME" kaiupdater.nro LICENSE THIRD_PARTY_NOTICES.md LICENSES/* assets/fonts/OFL-1.1.txt > SHA256SUMS
         sha256sum -c SHA256SUMS
     else
-        shasum -a 256 BUILDINFO.json "$SD_ZIP_NAME" KaiUpdater.nro LICENSE THIRD_PARTY_NOTICES.md LICENSES/* assets/fonts/OFL-1.1.txt > SHA256SUMS
+        shasum -a 256 BUILDINFO.json "$SD_ZIP_NAME" kaiupdater.nro LICENSE THIRD_PARTY_NOTICES.md LICENSES/* assets/fonts/OFL-1.1.txt > SHA256SUMS
         shasum -a 256 -c SHA256SUMS
     fi
 )

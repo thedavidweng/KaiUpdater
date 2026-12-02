@@ -4,7 +4,7 @@ A decentralized, GitHub-powered homebrew update manager for Nintendo Switch 2 (`
 
 ## Scope
 
-- Single standalone native Switch 2 NRO (`switch/KaiUpdater/KaiUpdater.nro`).
+- Single standalone native Switch 2 NRO (`switch/kaiupdater/kaiupdater.nro`).
 - Portable C++20 core (NRO/NACP parsing, repository config, GitHub Releases client with conditional caching and rate-limit awareness, SemVer/tag ordering, SHA-256 verification, and recoverable file transactions).
 - Catalog-First client (C1-C10 and C12): a static CI catalog (`catalog/v1/catalog.json`) embedded with `bin2s` and refreshed over HTTPS with conditional `ETag` and a 72-hour `Date` freshness window; five-level discovery of `sdmc:/switch/` homebrew; `canonical_target_rel` keys in `bindings.json`, `custom_repos.json`, and `state.json` v2; Contract 1 Single-NRO ZIP extraction (libzip using `switch-zlib`); `swkbd` Add App; on-demand ETag Release Notes; and read-only `libkaihen` status plus `system.json` shared-library diagnostics. C11 (Contract 2 Managed-Resource ZIP, `#9`) and hardware-verified self-update (`#11`) stay deferred Post-v1.
 - Switch 2 platform layer (`libounce` linear `Framebuffer`, `switch-freetype`, `pl:u` shared fonts, `switch-libjpeg-turbo` icon decode, `switch-curl` over Horizon `ssl`, `socket`, `nifm`, `pad`, `applet`, `swkbd`).

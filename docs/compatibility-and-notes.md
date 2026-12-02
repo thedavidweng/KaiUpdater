@@ -74,7 +74,7 @@ Key decisions are recorded in [`docs/adr/`](adr/):
    - Checks SD free space -> downloads to `tmp/` -> verifies size, SHA-256, and Switch 2 `NRO0`/`MOD0`/`OUN0`/`ASET` (after Contract 1 extraction when the package is a ZIP) -> revalidates the target hash -> writes `Prepared` journal -> backs up the existing `.nro` -> writes `Promoting` journal -> swaps the staged file (`fsdev_rename`-safe `.prev` preservation) -> writes `Promoted` journal -> commits `state.json` -> writes `Committed` journal -> removes backup and journal. Cleanup failure keeps the `Committed` journal.
    - Startup recovery reconciles `journal.json` and `state.json` with their `.prev` and `.tmp` sidecars before deciding the store is clean. The commit point is the rename onto the primary name. Corrupt journals, unreadable `state.json`, and targets matching neither hash are preserved, and `recovery_required` blocks new writes and inventory invalidation. Process-crash recovery is distinct from hardware power-loss durability on FAT32/exFAT (`sdmc:`), which is not claimed without device evidence.
 5. **Non-modification boundaries**:
-   - Single-NRO writes stay on normalized `sdmc:/switch/*.nro` paths (`UnauthorizedTarget`) and refuse `sdmc:/kaihen/`, shared libraries, system partitions, `sdmc:/hbmenu.nro`, and the running `KaiUpdater.nro`. Self-update is deferred Post-v1 (`#11`) until physical hardware verification.
+   - Single-NRO writes stay on normalized `sdmc:/switch/*.nro` paths (`UnauthorizedTarget`) and refuse `sdmc:/kaihen/`, shared libraries, system partitions, `sdmc:/hbmenu.nro`, and the running `kaiupdater.nro` (case-insensitive). Self-update is deferred Post-v1 (`#11`) until physical hardware verification.
    - HTTPS and artifact hashes do not independently protect against compromise of the catalog publisher's repository or Pages site.
 
 ## Binary footprint
@@ -115,8 +115,8 @@ Contract 1 now uses libzip for ZIP and ZIP64 validation and streams Store and De
 
 Running `make host-test`, `make docker-build`, and `make release` produces:
 
-- `dist/release/KaiUpdater.nro`: Stripped Switch 2 NRO (`OUN0 platform=2`).
-- `dist/release/KaiUpdater-v<version>-sd.zip`: Canonical SD archive (`switch/KaiUpdater/KaiUpdater.nro`).
+- `dist/release/kaiupdater.nro`: Stripped Switch 2 NRO (`OUN0 platform=2`).
+- `dist/release/KaiUpdater-v<version>-sd.zip`: Canonical SD archive (`switch/kaiupdater/kaiupdater.nro`).
 - `dist/release/BUILDINFO.json`: Sanitized build provenance.
 - `dist/release/SHA256SUMS`: Release SHA-256 checksums.
 - `dist/debug/KaiUpdater-v<version>.elf`: Unstripped ELF debug symbols retained separately.

@@ -55,7 +55,7 @@ jobs:
           import json, zipfile
           ver = json.load(open("UPSTREAM.json"))["version"]
           with zipfile.ZipFile(f"dist/release/KaiUpdater-v{ver}-sd.zip", "r") as zf:
-              assert zf.namelist() == ["switch/KaiUpdater/KaiUpdater.nro"]
+              assert zf.namelist() == ["switch/kaiupdater/kaiupdater.nro"]
           PY
           (cd dist/release && sha256sum -c SHA256SUMS)
 

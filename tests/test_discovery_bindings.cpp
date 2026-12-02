@@ -960,9 +960,252 @@ void test_manual_updates() {
     }
 }
 
+Bytes nro_platform(std::string_view version, std::uint32_t platform_code,
+                   std::string_view title = "wiliwili", std::string_view author = "xfangfang") {
+    Bytes bytes = nro(version, title, author);
+    for (unsigned i = 0; i < 4; ++i) {
+        bytes[0xa0 + i] = static_cast<std::uint8_t>(platform_code >> (i * 8));
+    }
+    return bytes;
+}
+
+void test_case_equivalent_kai_app_identity() {
+    Scratch sd;
+    constexpr auto old_rel = "switch/KaiLocale/KaiLocale.nro";
+    constexpr auto new_rel = "switch/kailocale/kailocale.nro";
+    const auto v1 = nro("0.1.0", "KaiLocale", "thedavidweng");
+    const auto v2 = nro("0.2.0", "KaiLocale", "thedavidweng");
+    const auto v1_sha = sha256_hex(v1);
+    const auto v2_sha = sha256_hex(v2);
+
+    // Disk uses lowercase App ID layout while persisted metadata retains legacy PascalCase.
+    put(sd.root / new_rel, v1);
+    // Also place self NRO under both spellings (or legacy spelling) to prove self-exclusion across case.
+    put(sd.root / "switch/KaiUpdater/KaiUpdater.nro", nro("0.1.0", "KaiUpdater", "thedavidweng"));
+
+    SourceBindingStore bindings;
+    SourceBinding b;
+    b.canonical_target_rel = old_rel;
+    b.source_kind = SourceKind::CustomRepo;
+    b.repo_slug = "thedavidweng/kailocale";
+    b.original_package_id = "kailocale";
+    b.original_github_repo_id = 1471176328;
+    b.original_repo_slug = "thedavidweng/KaiLocale";
+    b.confirmed = true;
+    b.confirmed_local_sha256 = v1_sha;
+    bindings.entries.emplace(old_rel, b);
+    bindings.manual_update_targets.insert(old_rel);
+    std::string err;
+    assert(bindings.save(sd.config("bindings.json"), err));
+
+    CustomRepoStore custom;
+    CustomRepoEntry ce;
+    ce.id = old_rel;
+    ce.name = "KaiLocale";
+    ce.repo = "thedavidweng/kailocale";
+    ce.asset = "KaiLocale.nro";
+    ce.target = old_rel;
+    ce.canonical_target_rel = old_rel;
+    ce.prerelease = true;
+    custom.entries.emplace(std::make_pair(std::string(old_rel), ce.repo), ce);
+    assert(custom.save(sd.config("custom_repos.json"), err));
+
+    InstallStateStore state;
+    InstallationRecord rec;
+    rec.canonical_target_rel = old_rel;
+    rec.target_path = old_rel;
+    rec.repo = "thedavidweng/kailocale";
+    rec.nacp_version = "0.1.0";
+    rec.installed_sha256 = v1_sha;
+    rec.installed_paths = {old_rel};
+    rec.installed_at = 100;
+    state.upsert(rec);
+    assert(state.save(sd.config("state.json"), err));
+
+    // Repo case change alone must not look like a fork switch.
+    SourceBinding case_only_repo;
+    case_only_repo.package_id = "kailocale";
+    case_only_repo.github_repo_id = 1471176328;
+    case_only_repo.repo_slug = "thedavidweng/KaiLocale";
+    case_only_repo.original_package_id = "kailocale";
+    case_only_repo.original_github_repo_id = 1471176328;
+    case_only_repo.original_repo_slug = "thedavidweng/kailocale";
+    assert(!case_only_repo.can_restore_upstream());
+
+    Http http;
+    http.download = v2;
+    const std::string cat_json =
+        R"({"schema_version":1,"generated_at":"2099-12-02T00:00:00Z","packages":[)"
+        R"({"package_id":"kailocale","github_repo_id":1471176328,"repo_slug":"thedavidweng/KaiLocale",)"
+        R"("canonical_repo_url":"https://github.com/thedavidweng/KaiLocale","title":"KaiLocale","author":"thedavidweng",)"
+        R"("normalized_title":"kailocale","normalized_author":"thedavidweng","nacp_version":"0.2.0","nacp_lang_slot":0,)"
+        R"("release_id":22,"release_tag":"v0.2.0","release_title":"v0.2.0","published_at":"2099-12-01T00:00:00Z",)"
+        R"("channel":"stable","install_type":"nro","platform":"switch2","oun0_version":1,"abi_revision":0,)"
+        R"("default_target_rel":"switch/kailocale/kailocale.nro","identity_aliases":[],)"
+        R"("asset":{"id":9,"name":"KaiLocale.nro","download_url":"https://github.com/thedavidweng/KaiLocale/releases/download/v0.2.0/KaiLocale.nro",)"
+        R"("size":)" + std::to_string(v2.size()) + R"(,"sha256":")" + v2_sha +
+        R"(","updated_at":"2099-12-01T00:00:00Z","upstream_digest_verified":true},"last_verified_at":"2099-12-02T00:00:00Z"}],)"
+        R"("kaihen":{"repo_slug":"ouncebrew/kaihen","github_repo_id":1,"canonical_repo_url":"https://github.com/ouncebrew/kaihen","releases":[]}})";
+    put(sd.config("catalog_v1.json"), cat_json);
+    http.snapshot = cat_json;
+
+    {
+        AsyncWorker worker(http, sd.root, nullptr, "switch/kaiupdater/kaiupdater.nro");
+        worker.start_load_inventory();
+        auto loaded = await(worker, Kind::InventoryLoaded);
+        // Exactly one logical entry (KaiUpdater skipped, no duplicate KaiLocale row).
+        assert(loaded.apps.size() == 1);
+        const auto& row = loaded.apps[0];
+        assert(equal_ignore_ascii_case(row.local.entry.canonical_target_rel, new_rel));
+        assert(row.local.state_valid && row.local.record && row.local.record->installed_sha256 == v1_sha);
+        assert(row.binding && row.binding->confirmed && row.binding->source_kind == SourceKind::CustomRepo);
+        assert(row.manual_update_by_user);
+        assert(row.has_custom_source);
+
+        // Add App must refuse installing a duplicate second NRO at a case-equivalent destination.
+        worker.start_add_app("https://github.com/thedavidweng/KaiLocale");
+        auto added = await(worker, Kind::SourceChanged);
+        assert(!added.ok);
+        assert(http.downloads.empty());
+
+        // Resume managed updates -> custom channel (prerelease=true) still preserved!
+        worker.start_toggle_manual_update(0);
+        auto resumed = await(worker, Kind::SourceChanged);
+        assert(resumed.ok && resumed.apps.size() == 1 && !resumed.apps[0].manual_update_by_user);
+        assert(resumed.apps[0].local.entry.prerelease);
+    }
+
+    // On case-sensitive filesystems (e.g. Linux ext4), distinct physical case-variant files must NOT be conflated.
+    {
+        Scratch cs;
+        put(cs.root / "probe_Case", "A");
+        put(cs.root / "probe_case", "B");
+        std::ifstream f_upper(cs.root / "probe_Case");
+        std::string upper_content;
+        f_upper >> upper_content;
+        const bool is_case_sensitive = (upper_content == "A");
+        if (is_case_sensitive) {
+            const auto app_a = nro("1.0", "AppUpper", "AuthorA");
+            const auto app_b = nro("2.0", "AppLower", "AuthorB");
+            put(cs.root / "switch/CaseApp/CaseApp.nro", app_a);
+            put(cs.root / "switch/caseapp/caseapp.nro", app_b);
+            assert(count_physical_case_matches(cs.root, "switch/CaseApp/CaseApp.nro") == 2);
+
+            SourceBindingStore cs_bindings;
+            SourceBinding b_upper;
+            b_upper.canonical_target_rel = "switch/CaseApp/CaseApp.nro";
+            b_upper.source_kind = SourceKind::CustomRepo;
+            b_upper.repo_slug = "owner/upper";
+            b_upper.confirmed = true;
+            b_upper.confirmed_local_sha256 = sha256_hex(app_a);
+            cs_bindings.entries.emplace(b_upper.canonical_target_rel, b_upper);
+            assert(cs_bindings.save(cs.config("bindings.json"), err));
+
+            InstallStateStore cs_state;
+            InstallationRecord r_upper;
+            r_upper.canonical_target_rel = "switch/CaseApp/CaseApp.nro";
+            r_upper.target_path = r_upper.canonical_target_rel;
+            r_upper.repo = "owner/upper";
+            r_upper.installed_sha256 = sha256_hex(app_a);
+            cs_state.upsert(r_upper);
+            assert(cs_state.save(cs.config("state.json"), err));
+
+            AsyncWorker worker(http, cs.root);
+            worker.start_load_inventory();
+            auto loaded = await(worker, Kind::InventoryLoaded);
+            assert(loaded.apps.size() == 2);
+            const auto& upper_row = app(loaded, "switch/CaseApp/CaseApp.nro");
+            const auto& lower_row = app(loaded, "switch/caseapp/caseapp.nro");
+            assert(upper_row.binding && upper_row.binding->repo_slug == "owner/upper" && upper_row.local.state_valid);
+            assert(!lower_row.binding && !lower_row.local.state_valid);
+        }
+    }
+}
+
+void test_wiliwili_real_path_change_and_platform_guard() {
+    Scratch sd;
+    constexpr auto legacy_nested = "switch/wiliwili-ns2/wiliwili-NS2.nro";
+    constexpr auto legacy_flat = "switch/wiliwili-NS2.nro";
+    constexpr auto canonical_new = "switch/wiliwili/wiliwili.nro";
+
+    const auto ns2_old = nro_platform("1.6.3", 2, "wiliwili", "xfangfang");
+    const auto ns2_new = nro_platform("1.7.0", 2, "wiliwili", "xfangfang");
+    const auto ns1_bin = nro_platform("1.6.3", 1, "wiliwili", "xfangfang");
+    const auto ns1_sha = sha256_hex(ns1_bin);
+
+    put(sd.root / legacy_nested, ns2_old);
+    put(sd.root / legacy_flat, ns2_old);
+    put(sd.root / canonical_new, ns1_bin);
+
+    SourceBindingStore bindings;
+    for (const char* path : {legacy_nested, legacy_flat}) {
+        SourceBinding b;
+        b.canonical_target_rel = path;
+        b.source_kind = SourceKind::CatalogPackage;
+        b.package_id = "wiliwili-plus";
+        b.github_repo_id = 1469714884;
+        b.repo_slug = "thedavidweng/wiliwili-plus";
+        b.confirmed = true;
+        b.confirmed_local_sha256 = sha256_hex(ns2_old);
+        bindings.entries.emplace(path, b);
+    }
+    std::string err;
+    assert(bindings.save(sd.config("bindings.json"), err));
+
+    const std::string cat_json =
+        R"({"schema_version":1,"generated_at":"2099-12-02T00:00:00Z","packages":[)"
+        R"({"package_id":"wiliwili-plus","github_repo_id":1469714884,"repo_slug":"thedavidweng/wiliwili-plus",)"
+        R"("canonical_repo_url":"https://github.com/thedavidweng/wiliwili-plus","title":"wiliwili","author":"xfangfang",)"
+        R"("normalized_title":"wiliwili","normalized_author":"xfangfang","nacp_version":"1.7.0","nacp_lang_slot":0,)"
+        R"("release_id":30,"release_tag":"v1.7.0","release_title":"v1.7.0","published_at":"2099-12-01T00:00:00Z",)"
+        R"("channel":"stable","install_type":"nro","platform":"switch2","oun0_version":1,"abi_revision":0,)"
+        R"("default_target_rel":"switch/wiliwili/wiliwili.nro","identity_aliases":[],)"
+        R"("asset":{"id":12,"name":"wiliwili.nro","download_url":"https://github.com/thedavidweng/wiliwili-plus/releases/download/v1.7.0/wiliwili.nro",)"
+        R"("size":)" + std::to_string(ns2_new.size()) + R"(,"sha256":")" + sha256_hex(ns2_new) +
+        R"(","updated_at":"2099-12-01T00:00:00Z","upstream_digest_verified":true},"last_verified_at":"2099-12-02T00:00:00Z"}],)"
+        R"("kaihen":{"repo_slug":"ouncebrew/kaihen","github_repo_id":1,"canonical_repo_url":"https://github.com/ouncebrew/kaihen","releases":[]}})";
+    put(sd.config("catalog_v1.json"), cat_json);
+
+    Http http;
+    http.snapshot = cat_json;
+    http.download = ns2_new;
+    AsyncWorker worker(http, sd.root);
+    worker.start_load_inventory();
+    auto loaded = await(worker, Kind::InventoryLoaded);
+    assert(loaded.apps.size() == 3);
+
+    // Legacy Switch 2 targets preserve bindings and see the update cleanly without duplicating.
+    const auto& nested_row = app(loaded, legacy_nested);
+    const auto& flat_row = app(loaded, legacy_flat);
+    assert(nested_row.binding && nested_row.binding->package_id == "wiliwili-plus");
+    assert(flat_row.binding && flat_row.binding->package_id == "wiliwili-plus");
+
+    // NS1 binary at canonical new path is NEVER mistaken for native Switch 2 or overwritten.
+    const auto& ns1_row = app(loaded, canonical_new);
+    assert(ns1_row.catalog_status == Status::UnsupportedPackageOrAsset);
+    assert(ns1_row.status_detail.find("Switch 2") != std::string::npos);
+    assert(!can_install_app(ns1_row));
+
+    worker.start_check_all(true);
+    auto checked = await(worker, Kind::CheckFinished);
+    assert(app(checked, legacy_nested).catalog_status == Status::UpdateAvailable);
+    assert(app(checked, legacy_flat).catalog_status == Status::UpdateAvailable);
+    assert(app(checked, canonical_new).catalog_status == Status::UnsupportedPackageOrAsset);
+
+    // Update legacy nested install in place; verify NS1 binary remains untouched!
+    worker.start_install_indices({index_of(checked, legacy_nested)});
+    auto done = await(worker, Kind::BatchFinished);
+    assert(done.succeeded == 1 && done.failed == 0);
+    assert(parse_nro_file(sd.root / legacy_nested).display_version == "1.7.0");
+    std::string actual_ns1;
+    assert(sha256_file(sd.root / canonical_new, actual_ns1, err) && actual_ns1 == ns1_sha);
+}
+
 int main() {
     test_discovery_and_hash_cache();
     test_manual_updates();
+    test_case_equivalent_kai_app_identity();
+    test_wiliwili_real_path_change_and_platform_guard();
     test_legacy_migration();
     test_catalog_identity_and_switching();
     test_single_heuristic_survives_restart();

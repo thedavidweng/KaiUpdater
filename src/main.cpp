@@ -4,7 +4,7 @@
 #include "platform/switch2_platform.hpp"
 
 int main(int argc, char** argv) {
-    std::string self_rel = "switch/KaiUpdater/KaiUpdater.nro";
+    std::string self_rel = "switch/kaiupdater/kaiupdater.nro";
     if (argc > 0 && argv && argv[0]) {
         if (const auto normalized = kaiupdater::normalize_sdmc_relative_path(argv[0]);
             normalized.has_value() && !normalized->empty()) {

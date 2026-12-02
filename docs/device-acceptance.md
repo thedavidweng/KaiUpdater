@@ -47,7 +47,7 @@ recovery checks, and keep the backups until recovery and persistence are verifie
 
 | # | Acceptance Criterion | Status | Notes |
 |---:|---|---|---|
-| 1 | `KaiUpdater` appears once in `hbmenu` (`sdmc:/switch/KaiUpdater/KaiUpdater.nro`) with icon, author, and version. | `not tested` | |
+| 1 | `KaiUpdater` appears once in `hbmenu` (`sdmc:/switch/kaiupdater/kaiupdater.nro`) with icon, author, and version. | `not tested` | |
 | 2 | Launches cleanly under `ounce-hbloader` with zero `nro-cleanup.txt` errors. | `not tested` | The app launched on console. The available cleanup report names `hbmenu.nro`. A KaiUpdater cleanup result is pending. |
 | 3 | Discovers `sdmc:/switch/` NROs without a hand-written `repos.json`, shows NACP versions, and migrates a legacy `repos.json` losslessly when one is present. | `not tested` | Clean-config discovery showed 19 entries with valid NACP, matching the 20 on-card NROs minus KaiUpdater. The initial candidate mislabeled 13 entries with no source as `Version order unknown` and made distinct paths with the same app name hard to tell apart. The fixes and legacy migration need a console retest under #12. |
 | 4 | HTTPS requests to the catalog origin and `api.github.com` succeed with `CURLOPT_SSL_VERIFYPEER=1` and `CURLOPT_SSL_VERIFYHOST=2`. | `not tested` | Critical TLS assumption check |
@@ -73,7 +73,7 @@ recovery checks, and keep the backups until recovery and persistence are verifie
 | 3 | Batch update (`Y`) updates only confirmed, verified, fresh catalog or release entries and skips up to date, stale, rate-limited, asset-changed, locally newer, unknown version, ambiguous, missing checksum, unauthorized, unconfirmed, and unverified assets. | `not tested` | |
 | 4 | Modifying or replacing a bound `.nro` externally (`X` refresh forces full SHA-256 re-verification even if size/mtime collide) invalidates `state.json`, re-reads `NACP`, and sets `reconfirmation_required` unless the new hash matches a verified artifact of the bound repository. | `not tested` | |
 | 5 | Interrupted transaction recovery (`journal.json`, including `.prev` / `.tmp`) restores backup idempotently on next launch, preserves corrupt journals and conflicting targets, and blocks new writes while unresolved. | `not tested` | Host subprocess tests cover process crash only. |
-| 6 | Protected paths (`kaihen/`, `hbmenu.nro`, `KaiUpdater.nro`) and destinations outside `sdmc:/switch/*.nro` are rejected without modification. | `not tested` | |
+| 6 | Protected paths (`kaihen/`, `hbmenu.nro`, `kaiupdater.nro` in any case) and destinations outside `sdmc:/switch/*.nro` are rejected without modification. | `not tested` | |
 | 7a | Update a disposable app from a validated Single-NRO ZIP (Contract 1). | `pass` | Akira 1.0.4 → 1.0.5 on the libounce entropy repair. The installed NRO and state record matched the catalog member hash. |
 | 7b | Install another disposable app through Add App. | `not tested` | |
 | 8 | Explicitly use Reinstall Latest for a different build with the same NACP version. | `not tested` | |

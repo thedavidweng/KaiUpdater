@@ -22,6 +22,50 @@ bool custom_target_eligible(const RepositoryEntry& entry, std::string_view self)
            is_authorized_v1_nro_target(entry.canonical_target_rel, self);
 }
 
+const SourceBinding* find_binding_entry(const SourceBindingStore& store, const std::string& rel, bool allow_case_fold) {
+    if (const auto it = store.entries.find(rel); it != store.entries.end()) return &it->second;
+    if (!allow_case_fold) return nullptr;
+    const SourceBinding* match = nullptr;
+    for (const auto& [k, entry] : store.entries) {
+        if (equal_ignore_ascii_case(k, rel)) {
+            if (match != nullptr) return nullptr;
+            match = &entry;
+        }
+    }
+    return match;
+}
+
+bool target_in_set(const std::set<std::string>& targets, const std::string& rel, bool allow_case_fold) {
+    if (targets.contains(rel)) return true;
+    if (!allow_case_fold) return false;
+    return std::ranges::any_of(targets, [&](const auto& k) { return equal_ignore_ascii_case(k, rel); });
+}
+
+std::size_t erase_target_from_set(std::set<std::string>& targets, const std::string& rel, bool allow_case_fold) {
+    if (!allow_case_fold) return targets.erase(rel);
+    return std::erase_if(targets, [&](const auto& k) { return equal_ignore_ascii_case(k, rel); });
+}
+
+auto find_custom_entry_it(auto& entries, const std::string& rel, std::string_view repo_slug, bool allow_case_fold) {
+    if (const auto exact = entries.find({rel, std::string(repo_slug)}); exact != entries.end()) return exact;
+    auto match = entries.end();
+    for (auto it = entries.begin(); it != entries.end(); ++it) {
+        const bool target_match = it->first.first == rel ||
+            (allow_case_fold && equal_ignore_ascii_case(it->first.first, rel));
+        if (target_match && equal_ignore_ascii_case(it->first.second, repo_slug)) {
+            if (match != entries.end()) return entries.end();
+            match = it;
+        }
+    }
+    return match;
+}
+
+bool has_custom_entry_for_target(const CustomRepoStore& store, const std::string& rel, bool allow_case_fold) {
+    return std::ranges::any_of(store.entries, [&](const auto& item) {
+        return item.first.first == rel || (allow_case_fold && equal_ignore_ascii_case(item.first.first, rel));
+    });
+}
+
 } // namespace
 
 AsyncWorker::AsyncWorker(HttpClient& http, std::filesystem::path sdmc_root,
@@ -170,7 +214,8 @@ bool AsyncWorker::load_sources(std::string& error) {
     if (!bindings_.load(config_path("bindings.json"), error) ||
         !custom_repos_.load(config_path("custom_repos.json"), error)) return false;
     if (std::erase_if(custom_repos_.entries, [&](const auto& item) {
-            return bindings_.unbound_targets.contains(item.first.first);
+            const bool fold = count_physical_case_matches(sdmc_root_, item.first.first) <= 1;
+            return target_in_set(bindings_.unbound_targets, item.first.first, fold);
         }) != 0 && !custom_repos_.save(config_path("custom_repos.json"), error)) return false;
     std::error_code ec;
     const auto legacy = config_path("repos.json");
@@ -185,13 +230,16 @@ bool AsyncWorker::load_sources(std::string& error) {
     bool bindings_changed = false;
     for (const auto& entry : entries) {
         const auto& rel = entry.canonical_target_rel;
-        if (bindings_.entries.contains(rel) || bindings_.unbound_targets.contains(rel)) continue;
+        const bool fold = count_physical_case_matches(sdmc_root_, rel) <= 1;
+        if (find_binding_entry(bindings_, rel, fold) != nullptr ||
+            target_in_set(bindings_.unbound_targets, rel, fold)) continue;
         custom_changed |= custom_repos_.entries.try_emplace({rel, entry.repo}, entry).second;
         SourceBinding binding;
         binding.canonical_target_rel = rel;
         binding.repo_slug = entry.repo;
         binding.confirmed = true;
-        if (const auto rec = state_.find(rel); rec && rec->repo == entry.repo && !rec->installed_sha256.empty()) {
+        if (const auto rec = state_.find(rel, fold);
+            rec && equal_ignore_ascii_case(rec->repo, entry.repo) && !rec->installed_sha256.empty()) {
             binding.confirmed_local_sha256 = rec->installed_sha256;
         }
         bindings_changed |= bindings_.entries.emplace(rel, std::move(binding)).second;
@@ -202,15 +250,57 @@ bool AsyncWorker::load_sources(std::string& error) {
 }
 
 bool AsyncWorker::set_binding(const SourceBinding& binding, const CustomRepoEntry* custom, std::string& error) {
-    if (custom) {
+    const auto& rel = binding.canonical_target_rel;
+    const bool fold = count_physical_case_matches(sdmc_root_, rel) <= 1;
+    {
         auto updated = custom_repos_;
-        updated.entries.insert_or_assign({binding.canonical_target_rel, custom->repo}, *custom);
-        if (!updated.save(config_path("custom_repos.json"), error)) return false;
-        custom_repos_ = std::move(updated);
+        bool changed = false;
+        if (fold) {
+            std::vector<CustomRepoEntry> rekeyed;
+            for (auto it = updated.entries.begin(); it != updated.entries.end(); ) {
+                if (it->first.first != rel && equal_ignore_ascii_case(it->first.first, rel)) {
+                    CustomRepoEntry moved = std::move(it->second);
+                    moved.canonical_target_rel = rel;
+                    moved.id = rel;
+                    moved.target = rel;
+                    rekeyed.push_back(std::move(moved));
+                    it = updated.entries.erase(it);
+                    changed = true;
+                } else {
+                    ++it;
+                }
+            }
+            for (auto& moved : rekeyed) {
+                updated.entries.try_emplace({rel, moved.repo}, std::move(moved));
+            }
+        }
+        if (custom) {
+            std::erase_if(updated.entries, [&](const auto& item) {
+                return item.first.first == rel && equal_ignore_ascii_case(item.first.second, custom->repo);
+            });
+            CustomRepoEntry stored = *custom;
+            stored.canonical_target_rel = rel;
+            stored.id = rel;
+            stored.target = rel;
+            updated.entries.insert_or_assign({rel, stored.repo}, std::move(stored));
+            changed = true;
+        }
+        if (changed) {
+            if (!updated.save(config_path("custom_repos.json"), error)) return false;
+            custom_repos_ = std::move(updated);
+        }
     }
     auto updated = bindings_;
-    updated.unbound_targets.erase(binding.canonical_target_rel);
-    updated.entries.insert_or_assign(binding.canonical_target_rel, binding);
+    erase_target_from_set(updated.unbound_targets, rel, fold);
+    if (fold) {
+        std::erase_if(updated.entries, [&](const auto& item) {
+            return item.first != rel && equal_ignore_ascii_case(item.first, rel);
+        });
+        if (erase_target_from_set(updated.manual_update_targets, rel, true) != 0) {
+            updated.manual_update_targets.insert(rel);
+        }
+    }
+    updated.entries.insert_or_assign(rel, binding);
     if (!updated.save(config_path("bindings.json"), error)) return false;
     bindings_ = std::move(updated);
     return true;
@@ -259,8 +349,8 @@ void AsyncWorker::handle_load_inventory() {
 ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool check_custom, bool force_refresh,
                                        std::unordered_map<std::string, ReleaseFetchResult>& fetches) {
     const auto& rel = local.entry.canonical_target_rel;
-    auto found = bindings_.entries.find(rel);
-    const SourceBinding* binding = found == bindings_.entries.end() ? nullptr : &found->second;
+    const bool fold = count_physical_case_matches(sdmc_root_, rel) <= 1;
+    const SourceBinding* binding = find_binding_entry(bindings_, rel, fold);
 
     ManagedAppStatus app;
     app.local = local;
@@ -272,16 +362,19 @@ ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool che
         (local.installed && (!local.nro.valid_nro || local.disk_sha256.empty() ||
                              local.nro.platform != NroPlatformTarget::Switch2 || !local.nro.valid_nacp));
 
-    const bool user_manual = bindings_.manual_update_targets.contains(rel);
+    const bool user_manual = target_in_set(bindings_.manual_update_targets, rel, fold);
     const auto* manual_policy = find_manual_update(snapshot(), rel, binding ? binding->repo_slug : std::string_view{},
                                                    binding ? binding->github_repo_id : 0);
     std::optional<ManagedAppStatus> resolved_custom;
     std::string verified_custom_nro_sha256;
     if (!invalid_local && binding && binding->source_kind == SourceKind::CustomRepo) {
-        auto custom = custom_repos_.entries.find({rel, binding->repo_slug});
+        auto custom = find_custom_entry_it(custom_repos_.entries, rel, binding->repo_slug, fold);
         if (custom != custom_repos_.entries.end()) {
             auto configured = local;
             configured.entry = custom->second;
+            configured.entry.canonical_target_rel = rel;
+            configured.entry.id = rel;
+            configured.entry.target = rel;
             if (local.installed && !local.nro.title.empty()) configured.entry.name = local.entry.name;
             ManagedAppStatus custom_status;
             custom_status.local = configured;
@@ -320,9 +413,9 @@ ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool che
 
     auto identified = identify_local_app(local, snapshot(), binding, verified_custom_nro_sha256);
     std::string binding_error;
-    if (!binding && !bindings_.unbound_targets.contains(rel) && identified.level == IdentificationLevel::ExactSha256 && identified.candidates.size() == 1) {
+    if (!binding && !target_in_set(bindings_.unbound_targets, rel, fold) && identified.level == IdentificationLevel::ExactSha256 && identified.candidates.size() == 1) {
         const auto exact = make_catalog_binding(local, identified.candidates.front());
-        if (set_binding(exact, nullptr, binding_error)) binding = &bindings_.entries.at(rel);
+        if (set_binding(exact, nullptr, binding_error)) binding = find_binding_entry(bindings_, rel, fold);
     }
 
     if (!invalid_local && binding && local.installed) {
@@ -343,16 +436,18 @@ ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool che
 
         if (identified.identity_conflict && externally_changed && !binding->reconfirmation_required) {
             auto updated = *binding;
+            updated.canonical_target_rel = rel;
             updated.reconfirmation_required = true;
-            if (set_binding(updated, nullptr, binding_error)) binding = &bindings_.entries.at(rel);
+            if (set_binding(updated, nullptr, binding_error)) binding = find_binding_entry(bindings_, rel, fold);
         } else if (!identified.identity_conflict && matches_verified_bound &&
                    (binding->reconfirmation_required || binding->confirmed_local_sha256 != local.disk_sha256 ||
                     binding->source_switched_pending_install)) {
             auto updated = *binding;
+            updated.canonical_target_rel = rel;
             updated.reconfirmation_required = false;
             updated.source_switched_pending_install = false;
             updated.confirmed_local_sha256 = local.disk_sha256;
-            if (set_binding(updated, nullptr, binding_error)) binding = &bindings_.entries.at(rel);
+            if (set_binding(updated, nullptr, binding_error)) binding = find_binding_entry(bindings_, rel, fold);
         }
     }
 
@@ -418,9 +513,8 @@ ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool che
             app.explicit_install_confirmation = true;
         }
     }
-    const auto first_custom = custom_repos_.entries.lower_bound({rel, {}});
-    app.has_custom_source = !bindings_.unbound_targets.contains(rel) &&
-                            first_custom != custom_repos_.entries.end() && first_custom->first.first == rel;
+    app.has_custom_source = !target_in_set(bindings_.unbound_targets, rel, fold) &&
+                            has_custom_entry_for_target(custom_repos_, rel, fold);
     app.identification_level = identified.level;
     app.catalog_candidates = std::move(identified.candidates);
     app.identity_conflict = identified.identity_conflict;
@@ -464,7 +558,10 @@ void AsyncWorker::rebuild_inventory(bool check_custom, bool force_refresh, std::
     std::unordered_map<std::string, ReleaseFetchResult> fetches;
     if (report_loading) report_progress(inventory.size(), inventory.size(), "Preparing app list");
     for (const auto& local : inventory) {
-        const bool check = check_custom && (custom_target.empty() || local.entry.canonical_target_rel == custom_target);
+        const bool fold_check = !custom_target.empty() && count_physical_case_matches(sdmc_root_, custom_target) <= 1;
+        const bool check = check_custom && (custom_target.empty() ||
+            local.entry.canonical_target_rel == custom_target ||
+            (fold_check && equal_ignore_ascii_case(local.entry.canonical_target_rel, custom_target)));
         apps_.push_back(plan_app(local, check, force_refresh, fetches));
         std::shared_ptr<const DecodedIcon> icon;
         if (icon_decoder_ && local.installed && local.nro.valid_aset && local.nro.icon_size > 0) {
@@ -594,8 +691,9 @@ void AsyncWorker::handle_source_change(const Task& task) {
     if (!is_authorized_v1_nro_target(rel, self_nro_rel_path_) || !is_eligible_component(rel)) {
         error = "This destination is protected or ineligible.";
     } else if (task.kind == Task::Kind::ConfirmSource) {
+        const bool fold = count_physical_case_matches(sdmc_root_, rel) <= 1;
         if (task.text.empty() && app.binding && app.binding->source_kind == SourceKind::CustomRepo) {
-            const auto existing = custom_repos_.entries.find({rel, app.binding->repo_slug});
+            const auto existing = find_custom_entry_it(custom_repos_.entries, rel, app.binding->repo_slug, fold);
             if (existing != custom_repos_.entries.end()) custom = existing->second;
             else error = "Custom source definition is missing.";
         } else {
@@ -611,6 +709,7 @@ void AsyncWorker::handle_source_change(const Task& task) {
             error = "The original repository identity is unavailable in the catalog.";
         }
     } else {
+        const bool fold = count_physical_case_matches(sdmc_root_, rel) <= 1;
         const auto source = parse_github_source(task.text);
         if (!source || !is_eligible_repo(source->repo_slug)) {
             error = "Enter an eligible GitHub owner/repo or release URL.";
@@ -626,7 +725,7 @@ void AsyncWorker::handle_source_change(const Task& task) {
                 }
             }
             if (!pkg && error.empty()) {
-                const auto existing = custom_repos_.entries.find({rel, source->repo_slug});
+                const auto existing = find_custom_entry_it(custom_repos_.entries, rel, source->repo_slug, fold);
                 if (existing != custom_repos_.entries.end()) custom = existing->second;
                 else {
                     custom.emplace();
@@ -648,7 +747,7 @@ void AsyncWorker::handle_source_change(const Task& task) {
     if (error.empty()) {
         if (pkg) set_catalog_source(binding, *pkg);
         const bool changed = !previous.repo_slug.empty() &&
-            (binding.repo_slug != previous.repo_slug || binding.package_id != previous.package_id ||
+            (!equal_ignore_ascii_case(binding.repo_slug, previous.repo_slug) || binding.package_id != previous.package_id ||
              binding.github_repo_id != previous.github_repo_id || binding.source_kind != previous.source_kind ||
              (custom && custom->pinned_tag != app.local.entry.pinned_tag));
         const bool exact_verified_installed = app.local.installed && !app.local.disk_sha256.empty() &&
@@ -680,6 +779,7 @@ void AsyncWorker::handle_edit_source(const Task& task) {
     }
     const auto& app = apps_[task.index];
     const auto rel = app.local.entry.canonical_target_rel;
+    const bool fold = count_physical_case_matches(sdmc_root_, rel) <= 1;
     auto definitions = custom_repos_;
     const bool unbind = task.kind == Task::Kind::UnbindSource;
     std::string message;
@@ -688,7 +788,7 @@ void AsyncWorker::handle_edit_source(const Task& task) {
         if (app.unauthorized_target || app.protected_target || app.manual_update_by_catalog) {
             error = "This app's update mode cannot be changed.";
         } else {
-            if (bindings.manual_update_targets.erase(rel) == 0) {
+            if (erase_target_from_set(bindings.manual_update_targets, rel, fold) == 0) {
                 bindings.manual_update_targets.insert(rel);
                 message = "Manual update enabled";
             } else {
@@ -698,18 +798,26 @@ void AsyncWorker::handle_edit_source(const Task& task) {
         }
     } else if (unbind && (app.binding || app.has_custom_source)) {
         auto bindings = bindings_;
-        bindings.entries.erase(rel);
+        if (fold) {
+            std::erase_if(bindings.entries, [&](const auto& item) {
+                return equal_ignore_ascii_case(item.first, rel);
+            });
+            erase_target_from_set(bindings.unbound_targets, rel, true);
+        } else {
+            bindings.entries.erase(rel);
+        }
         bindings.unbound_targets.insert(rel);
         if (bindings.save(config_path("bindings.json"), error)) {
             bindings_ = std::move(bindings);
-            if (std::erase_if(definitions.entries, [&](const auto& item) { return item.first.first == rel; }) == 0 ||
-                definitions.save(config_path("custom_repos.json"), error)) {
+            if (std::erase_if(definitions.entries, [&](const auto& item) {
+                    return item.first.first == rel || (fold && equal_ignore_ascii_case(item.first.first, rel));
+                }) == 0 || definitions.save(config_path("custom_repos.json"), error)) {
                 custom_repos_ = std::move(definitions);
                 message = "Source removed";
             }
         }
     } else if (app.binding && app.binding->source_kind == SourceKind::CustomRepo) {
-        const auto it = definitions.entries.find({rel, app.binding->repo_slug});
+        const auto it = find_custom_entry_it(definitions.entries, rel, app.binding->repo_slug, fold);
         if (it == definitions.entries.end()) {
             error = "Custom source definition is missing.";
         } else if (task.kind == Task::Kind::ToggleChannel) {
@@ -730,7 +838,7 @@ void AsyncWorker::handle_edit_source(const Task& task) {
     }
     if (error.empty() || unbind) {
         const bool check_custom = error.empty() && (task.kind == Task::Kind::ToggleChannel ||
-            (task.kind == Task::Kind::ToggleManualUpdate && !bindings_.manual_update_targets.contains(rel)));
+            (task.kind == Task::Kind::ToggleManualUpdate && !target_in_set(bindings_.manual_update_targets, rel, fold)));
         rebuild_inventory(check_custom, false, rel);
         if (check_custom) (void)cache_.save(config_path("cache.json"), error);
     }
@@ -813,12 +921,14 @@ void AsyncWorker::handle_add_app(std::string_view input) {
         fail(policy->reason);
         return;
     }
-    if (bindings_.manual_update_targets.contains(rel)) {
+    if (target_in_set(bindings_.manual_update_targets, rel, true)) {
         fail("You chose to update this app manually.");
         return;
     }
-    if (bindings_.entries.contains(rel) || std::ranges::any_of(apps_, [&](const auto& existing) {
-            return existing.local.entry.canonical_target_rel == rel;
+    if (std::ranges::any_of(bindings_.entries, [&](const auto& item) {
+            return equal_ignore_ascii_case(item.first, rel);
+        }) || std::ranges::any_of(apps_, [&](const auto& existing) {
+            return equal_ignore_ascii_case(existing.local.entry.canonical_target_rel, rel);
         })) {
         fail("That destination is already in the inventory. Select the app and use Manage Sources.");
         return;

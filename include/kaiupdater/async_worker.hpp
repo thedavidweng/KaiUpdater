@@ -25,7 +25,7 @@ public:
     AsyncWorker(HttpClient& http,
                 std::filesystem::path sdmc_root,
                 IconDecoderFn icon_decoder = nullptr,
-                std::string self_nro_rel_path = "switch/KaiUpdater/KaiUpdater.nro",
+                std::string self_nro_rel_path = "switch/kaiupdater/kaiupdater.nro",
                 std::function<std::uint64_t()> clock_fn = nullptr);
     ~AsyncWorker() override;
 

@@ -8,8 +8,9 @@ ICON		:=	assets/icon.jpg
 
 BUILD		:=	build
 HOST_BUILD	:=	build-host
-DIST_DIR	:=	dist/sd/switch/$(TARGET)
-DIST_NRO	:=	$(DIST_DIR)/$(TARGET).nro
+APP_ID		:=	kaiupdater
+DIST_DIR	:=	dist/sd/switch/$(APP_ID)
+DIST_NRO	:=	$(DIST_DIR)/$(APP_ID).nro
 DOCKER_IMAGE	:=	kaiupdater-toolchain:20261127
 
 HOST_CC		?=	cc

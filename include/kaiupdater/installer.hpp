@@ -119,7 +119,7 @@ using StorageQueryFn = std::function<bool(const std::filesystem::path&, std::uin
 class TransactionInstaller {
 public:
     explicit TransactionInstaller(std::filesystem::path sdmc_root,
-                                  std::string self_nro_rel_path = "switch/KaiUpdater/KaiUpdater.nro",
+                                  std::string self_nro_rel_path = "switch/kaiupdater/kaiupdater.nro",
                                   StorageQueryFn storage_query = nullptr);
 
     /// True when journal or state recovery metadata is still on disk.

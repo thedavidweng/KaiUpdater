@@ -127,6 +127,8 @@ class EligibilityTests(unittest.TestCase):
         self.assertTrue(is_protected_sd_path("hbmenu.nro"))
         self.assertTrue(is_protected_sd_path("switch/hbmenu.nro"))
         self.assertTrue(is_protected_sd_path("switch/KaiUpdater/KaiUpdater.nro"))
+        self.assertTrue(is_protected_sd_path("switch/kaiupdater/kaiupdater.nro"))
+        self.assertTrue(is_protected_sd_path("switch/KaiUpdater/KaiUpdater.nro", "switch/custom/updater.nro"))
         self.assertFalse(is_protected_sd_path("switch/Example/Example.nro"))
         self.assertTrue(is_authorized_nro_target("switch/App.nro"))
         self.assertTrue(is_authorized_nro_target("sdmc:/switch/App/App.nro"))
