@@ -403,7 +403,6 @@ void UpdaterController::render_diagnostics_modal() {
     view_.modal = ModalKind::Diagnostics;
     view_.modal_title = kDiagnosticsMenuItem;
     view_.modal_body = "# Live libkaihen Runtime\n" + report.format_runtime_summary() +
-        "\n\n# Installed SD kaiHEN Release\n" + report.format_matched_release_summary() +
         "\n\n# Shared Libraries\n" + report.format_system_json_summary() +
         "\n\nRead-only diagnostic: KaiUpdater never modifies kaiHEN, hbmenu, plugins, or bootstrap.bin.";
 }

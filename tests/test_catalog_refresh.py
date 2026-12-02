@@ -22,7 +22,7 @@ from tools.catalog.github_api import (
     Repository, decode_asset_id,
 )
 from tools.catalog.refresh import (
-    Inspector, KAIHEN_REPO_ID, KAIHEN_SLUG, catalog_document, refresh,
+    Inspector, refresh,
 )
 
 NOW = datetime(2026, 11, 28, 21, 0, tzinfo=timezone.utc)
@@ -32,7 +32,6 @@ GITHUB_URL = f"https://github.com/{SLUG}"
 SOURCE = {"package_id": "example", "github_repo_id": 42, "repo_slug": SLUG,
           "canonical_repo_url": GITHUB_URL, "added_at": PUBLISHED}
 SOURCES = {"schema_version": 1, "sources": [SOURCE]}
-KAIHEN = Repository(KAIHEN_REPO_ID, KAIHEN_SLUG, f"https://github.com/{KAIHEN_SLUG}", False, False, [])
 MEMBER = "switch/example.nro"
 ZIP_OVERRIDE = {"install_type": "single_nro_zip", "zip_nro_member": MEMBER,
                 "default_target_rel": MEMBER}
@@ -191,7 +190,7 @@ class GitHubTests(unittest.TestCase):
 
 class FixtureGitHub:
     def __init__(self):
-        self.repos = {SLUG: repo(), KAIHEN_SLUG: KAIHEN}
+        self.repos = {SLUG: repo()}
         self.files = {}
         self.downloads = []
 
@@ -354,58 +353,7 @@ class RefreshTests(unittest.TestCase):
         self.client.repos[SLUG] = replace(repo(), database_id=99)
         self.assertEqual(self.run_refresh(previous=previous)["packages"], [])
 
-    def test_kaihen_fingerprints_layouts_and_reuses_cache(self):
-        prefixed = self.add_asset("kaiHEN-current.zip", zip_bytes([
-            ("wrapper/sdcard/kaihen/bin/game/main", b"current-game"),
-            ("wrapper/sdcard/kaihen/bin/hen/main", b"current-hen"),
-            ("wrapper/sdcard/kaihen/bin/ro/main", b"current-ro"),
-            ("wrapper/sdcard/kaihen/system.json", b"user-editable"),
-            ("wrapper/sdcard/hbmenu.nro", b"menu"),
-            ("wrapper/hbmenu.nro", b"wrong menu"),
-            ("wrapper/sdcard/switch/ounceshell/ounceshell.nro", b"example"),
-            ("wrapper/bootstrap.bin", b"bootstrap"),
-        ]), asset_id=42)
-        flat = self.add_asset("kaiHEN-legacy.zip", zip_bytes([
-            ("game/main", b"legacy-game"),
-            ("hen/main", b"legacy-hen"),
-            ("ro/main", b"legacy-ro"),
-            ("hbmenu.nro", b"old menu"),
-            ("programs/ounceshell.nro", b"sample"),
-            ("bootstrap.bin", b"bootstrap"),
-        ]), asset_id=43)
-        incomplete = self.add_asset("kaiHEN-incomplete.zip", zip_bytes([
-            ("wrapper/sdcard/kaihen/bin/ro/main", b"only-ro"),
-            ("wrapper/sdcard/kaihen/bin/hen/main", b"only-hen"),
-            ("wrapper/sdcard/hbmenu.nro", b"menu"),
-        ]), asset_id=44)
-        self.client.repos[KAIHEN_SLUG] = replace(KAIHEN, releases=[
-            release(prefixed, release_id=3, tag="20261128.1"),
-            release(incomplete, release_id=2, tag="20261125-broken"),
-            release(flat, release_id=1, tag="20261117.1"),
-        ])
-        first = self.run_refresh()["kaihen"]["releases"]
-        expected = [
-            {"tag": "20261128.1", "published_at": PUBLISHED, "layout": "sdcard_prefixed",
-             "required_files": {
-                 "kaihen/bin/game/main": sha(b"current-game"),
-                 "kaihen/bin/hen/main": sha(b"current-hen"),
-                 "kaihen/bin/ro/main": sha(b"current-ro"),
-             },
-             "optional_files": {"hbmenu.nro": sha(b"menu")}},
-            {"tag": "20261117.1", "published_at": PUBLISHED, "layout": "flat_legacy",
-             "required_files": {
-                 "game/main": sha(b"legacy-game"),
-                 "hen/main": sha(b"legacy-hen"),
-                 "ro/main": sha(b"legacy-ro"),
-             },
-             "optional_files": {"hbmenu.nro": sha(b"old menu")}},
-        ]
-        self.assertEqual(first, expected)
-        self.client.downloads.clear()
-        self.assertEqual(self.run_refresh()["kaihen"]["releases"], first)
-        # Only the rejected incomplete archive is re-attempted (valid ones hit cache, never fabricated).
-        self.assertEqual(self.client.downloads, [(incomplete.download_url, False)])
-
-        self.client.repos[KAIHEN_SLUG] = GitHubError("connection timed out", transient=True)
-        previous = catalog_document(NOW, [], first)
-        self.assertEqual(self.run_refresh(previous=previous)["kaihen"]["releases"], first)
+    def test_refresh_discards_previous_kaihen_fingerprints(self):
+        previous = self.run_refresh()
+        previous["kaihen"]["releases"] = [{"tag": "20261127"}]
+        self.assertEqual(self.run_refresh(previous=previous)["kaihen"]["releases"], [])

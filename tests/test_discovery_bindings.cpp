@@ -484,35 +484,15 @@ struct ControllerDriver {
 
 void test_diagnostics_modal_uses_worker_sd_reports() {
     Scratch sd;
-    const auto installed_release = [](std::string_view tag, std::string_view contents, std::string_view menu_tag) {
-        return R"({"tag":")" + std::string(tag) +
-            R"(","published_at":"2099-12-01T00:00:00Z","layout":"sdcard_prefixed",)"
-            R"("required_files":{"kaihen/bin/game/main":")" + sha256_hex("game-" + std::string(contents)) +
-            R"(","kaihen/bin/hen/main":")" + sha256_hex("hen-" + std::string(contents)) +
-            R"(","kaihen/bin/ro/main":")" + sha256_hex("ro-" + std::string(contents)) +
-            R"("},"optional_files":{"hbmenu.nro":")" + sha256_hex("menu-" + std::string(menu_tag)) + R"("}})";
-    };
-    auto snapshot = catalog({});
-    const auto releases = snapshot.find("\"releases\":[");
-    assert(releases != std::string::npos);
-    snapshot.resize(releases);
-    snapshot += "\"releases\":[" + installed_release("20261128.1", "new", "20261128.1") + "," +
-        installed_release("20261127.1", "shared", "20261127.1") + "," +
-        installed_release("20261127", "shared", "20261127") + "]}}";
-    put(sd.config("catalog_v1.json"), snapshot);
-    put(sd.root / "kaihen/bin/game/main", "game-new");
-    put(sd.root / "kaihen/bin/hen/main", "hen-new");
-    put(sd.root / "kaihen/bin/ro/main", "ro-new");
+    put(sd.root / "kaihen/bin/hen/main", "installed-core");
     const std::string libounce_bytes = "libounce-binary";
     put(sd.root / "kaihen/lib/libounce.so.1", libounce_bytes);
     put(sd.root / "kaihen/system.json",
         R"({"version":"20261128.1","components":[{"name":"libounce","version":"20261127-1","files":[{"path":"kaihen/lib/libounce.so.1","sha256":")" +
             sha256_hex(libounce_bytes) + R"(","size":)" + std::to_string(libounce_bytes.size()) + "}]}]}");
     put(sd.root / "kaihen/plugins/ftpd.nso", "plugin");
-    put(sd.root / "hbmenu.nro", "menu-20261128.1");
 
     Http http;
-    http.snapshot = snapshot;
     AsyncWorker worker(http, sd.root);
     ControllerDriver ui(worker);
     KaihenRuntimeStatus runtime;
@@ -532,29 +512,20 @@ void test_diagnostics_modal_uses_worker_sd_reports() {
     assert(view.modal == ModalKind::Diagnostics);
     ui.idle();
     assert(view.kaihen_diagnostics.sd.inspected);
-    assert(view.kaihen_diagnostics.sd.fingerprint_verdict == SdFingerprintVerdict::Matched);
     assert(view.kaihen_diagnostics.sd.system_json_status == SystemJsonStatus::Verified);
     for (const std::string_view expected : {"HEN PID 42", "protocol 13", "Active IPC plugins: ftpd",
-             "matched (20261128.1)", "sdcard_prefixed", "hbmenu.nro: official match (hbmenu.nro, release 20261128.1)",
-             "system.json: verified (version 20261128.1)", "libounce 20261127-1", "libounce.so.1", "ftpd.nso",
+             "system.json: verified (manifest version 20261128.1)", "libounce 20261127-1", "libounce.so.1", "ftpd.nso",
              "Read-only diagnostic: KaiUpdater never modifies kaiHEN, hbmenu, plugins, or bootstrap.bin."}) {
         assert(view.modal_body.find(expected) != std::string::npos);
     }
+    assert(view.modal_body.find("Installed SD kaiHEN Release") == std::string::npos);
     ui.press({.down_held = true});
     assert(view.notes_scroll == 1);
     ui.press({.b_held = true});
 
-    // Switch core to shared 20261127.1/20261127 AND set hbmenu to 20261127.1 only — core MUST stay Ambiguous!
-    put(sd.root / "kaihen/bin/game/main", "game-shared");
-    put(sd.root / "kaihen/bin/hen/main", "hen-shared");
-    put(sd.root / "kaihen/bin/ro/main", "ro-shared");
-    put(sd.root / "hbmenu.nro", "menu-20261127.1");
     assert(fs::remove(sd.root / "kaihen/lib/libounce.so.1"));
     ui.menu("kaiHEN System Diagnostics (Read-Only)");
     ui.idle();
-    assert(view.kaihen_diagnostics.sd.fingerprint_verdict == SdFingerprintVerdict::Ambiguous);
-    assert(view.modal_body.find("ambiguous (20261127.1 / 20261127)") != std::string::npos);
-    assert(view.modal_body.find("hbmenu.nro: official match (hbmenu.nro, release 20261127.1)") != std::string::npos);
     assert(view.modal_body.find("system.json: checksum_mismatch") != std::string::npos);
 }
 

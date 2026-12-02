@@ -31,7 +31,6 @@ MAX_ZIP_BYTES = 512 * 1024 * 1024
 MAX_MANIFEST_BYTES = 1024 * 1024
 KAIHEN_SLUG = "ouncebrew/kaihen"
 KAIHEN_REPO_ID = 1456836355
-CORE_COMPONENTS = {"ro/main", "hen/main", "game/main"}
 HEX_SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 
 
@@ -177,34 +176,6 @@ def extract_nro(path: Path, member: str, destination: Path) -> tuple[int, str]:
         return info.file_size, digest
 
 
-def fingerprint_zip(path: Path) -> dict:
-    with zipfile.ZipFile(path) as archive:
-        members = regular_zip_members(archive)
-        paths = [info.filename for info in archive.infolist()]
-        roots = {name.split("/", 1)[0] for name in paths}
-        if len(roots) == 1:
-            root = next(iter(roots))
-            if root not in members and root not in {"sdcard", "ro", "hen", "game", "programs"}:
-                members = {name.split("/", 1)[1]: info for name, info in members.items()}
-                paths = [name.removeprefix(f"{root}/") for name in paths]
-
-        prefixed = any(name.startswith("sdcard/") for name in paths)
-        if prefixed:
-            members = {name.removeprefix("sdcard/"): info for name, info in members.items()
-                       if name.startswith("sdcard/")}
-            expected_core = {f"kaihen/bin/{path}" for path in CORE_COMPONENTS}
-        else:
-            expected_core = set(CORE_COMPONENTS)
-
-        missing_core = sorted(expected_core - members.keys())
-        if missing_core:
-            raise InvalidArtifact(f"kaiHEN ZIP missing required core runtime components: {', '.join(missing_core)}")
-        required = {name: member_hash(archive, members[name]) for name in sorted(expected_core)}
-        optional = {"hbmenu.nro": member_hash(archive, members["hbmenu.nro"])} if "hbmenu.nro" in members else {}
-        return {"layout": "sdcard_prefixed" if prefixed else "flat_legacy",
-                "required_files": required, "optional_files": optional}
-
-
 class Inspector:
     def __init__(self, client: GitHubClient, binary: Path, cache: dict, directory: Path, now: datetime,
                  *, cache_path: Path | None = None):
@@ -296,19 +267,6 @@ class Inspector:
                 item.unlink(missing_ok=True)
             scratch.rmdir()
 
-    def fingerprint(self, release: Release, asset: Asset) -> dict:
-        upstream = upstream_sha256(asset)
-        require_https_host(asset.download_url, ASSET_HOSTS)
-        key = canonical_hash([release.id, asset.id, upstream])
-        cache = self.cache.setdefault("kaihen", {})
-        cached = self._cached(cache, key, upstream)
-        if cached is None:
-            path = self.directory / "kaihen.zip"
-            verified_download(self.client, asset, path, {upstream} if upstream else set())
-            cached = {"verified_at": timestamp(self.now), "value": fingerprint_zip(path)}
-            cache[key] = cached
-        return {"tag": release.tag, "published_at": release.published_at, **cached["value"]}
-
 
 def package_record(source: dict, override: dict, release: Release, asset: Asset,
                    inspector: Inspector) -> dict:
@@ -365,7 +323,7 @@ def refresh_package(source: dict, override: dict, repo: Repository | GitHubError
                 asset = select_asset(release, override)
                 if asset is not None:
                     record = package_record(source, override, release, asset, inspector)
-                    require_valid(schema_validator.validate_catalog(catalog_document(inspector.now, [record], [])))
+                    require_valid(schema_validator.validate_catalog(catalog_document(inspector.now, [record])))
                     return record
             except GitHubError as exc:
                 if exc.transient:
@@ -388,43 +346,16 @@ def refresh_package(source: dict, override: dict, repo: Repository | GitHubError
     return None
 
 
-def refresh_kaihen(repo: Repository | GitHubError, previous: list, inspector: Inspector) -> list:
-    try:
-        repo = verify_repo(repo, KAIHEN_SLUG, KAIHEN_REPO_ID)
-    except (GitHubError, InvalidArtifact) as exc:
-        report(KAIHEN_SLUG, exc)
-        return previous if isinstance(exc, GitHubError) and exc.transient else []
-
-    fingerprints = []
-    old = {(entry["tag"], entry["published_at"]): entry for entry in previous}
-    examined = 0
-    for release in eligible_releases(repo, "prerelease"):
-        try:
-            asset = select_asset(release, {"install_type": "single_nro_zip", "asset_glob": "kaiHEN-*.zip"})
-            if asset is not None:
-                examined += 1
-                fingerprints.append(inspector.fingerprint(release, asset))
-        except GitHubError as exc:
-            report(f"{KAIHEN_SLUG} {release.tag}", exc)
-            old_fingerprint = old.get((release.tag, release.published_at))
-            if exc.transient and old_fingerprint is not None:
-                fingerprints.append(old_fingerprint)
-        except ARTIFACT_ERRORS as exc:
-            report(f"{KAIHEN_SLUG} {release.tag}", exc)
-        if examined == 6:
-            break
-    return fingerprints
-
-
 def require_valid(errors: list[str]) -> None:
     if errors:
         raise InvalidArtifact("\n".join(errors))
 
 
-def catalog_document(now: datetime, packages: list, fingerprints: list) -> dict:
+def catalog_document(now: datetime, packages: list) -> dict:
+    # Keep the v1 envelope required by previously deployed clients.
     return {"schema_version": 1, "generated_at": timestamp(now), "packages": packages,
             "kaihen": {"repo_slug": KAIHEN_SLUG, "github_repo_id": KAIHEN_REPO_ID,
-                       "canonical_repo_url": f"https://github.com/{KAIHEN_SLUG}", "releases": fingerprints}}
+                       "canonical_repo_url": f"https://github.com/{KAIHEN_SLUG}", "releases": []}}
 
 
 def refresh(sources: dict, rules: dict, previous: dict, inspector: Inspector, *, workers: int = 1) -> dict:
@@ -436,7 +367,7 @@ def refresh(sources: dict, rules: dict, previous: dict, inspector: Inspector, *,
         if slug not in rules.get("excluded_repos", {}) and not override.get("excluded", False):
             approved.append((source, override))
     slugs = list(dict.fromkeys(source["repo_slug"] for source, _ in approved))
-    repos = inspector.client.repositories([*slugs, KAIHEN_SLUG])
+    repos = inspector.client.repositories(slugs)
     previous_packages = {record["package_id"]: record for record in previous.get("packages", [])}
 
     def inspect_one(item: tuple[dict, dict]) -> dict | None:
@@ -450,13 +381,7 @@ def refresh(sources: dict, rules: dict, previous: dict, inspector: Inspector, *,
     else:
         results = [inspect_one(item) for item in approved]
     packages = [record for record in results if record is not None]
-    previous_kaihen = previous.get("kaihen", {})
-    fingerprints = refresh_kaihen(
-        repos[KAIHEN_SLUG],
-        previous_kaihen.get("releases", []) if previous_kaihen.get("github_repo_id") == KAIHEN_REPO_ID else [],
-        inspector,
-    )
-    catalog = catalog_document(inspector.now, packages, fingerprints)
+    catalog = catalog_document(inspector.now, packages)
     require_valid(schema_validator.validate_catalog(catalog))
     return catalog
 
@@ -503,6 +428,9 @@ def main(argv: list[str] | None = None) -> int:
         require_valid(schema_validator.validate_overrides(rules, {item["package_id"] for item in sources["sources"]}))
         previous = read_json(args.previous_catalog) if args.previous_catalog else {}
         if args.previous_catalog:
+            # Cached catalogs from before fingerprint removal may contain release entries.
+            if isinstance(previous, dict) and isinstance(previous.get("kaihen"), dict):
+                previous["kaihen"]["releases"] = []
             require_valid(schema_validator.validate_catalog(previous))
         cache = read_json(args.cache_file) if args.cache_file.exists() else {}
         token = os.environ.get("GITHUB_TOKEN")
@@ -525,7 +453,7 @@ def main(argv: list[str] | None = None) -> int:
             except OSError:
                 pass
 
-    print(f"{len(catalog['packages'])} packages, {len(catalog['kaihen']['releases'])} kaiHEN fingerprints, "
+    print(f"{len(catalog['packages'])} packages, "
           f"{client.binary_downloads} binary downloads, {client.manifest_downloads} checksum downloads")
     return 0
 

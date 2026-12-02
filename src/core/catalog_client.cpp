@@ -320,82 +320,6 @@ bool parse_package(yyjson_val* object, const std::string& path,
            zip_fields.reject("member_path", "expected an eligible archive-relative NRO path");
 }
 
-bool parse_fingerprint_files(const CatalogFields& release, const char* field,
-                             std::map<std::string, std::string>& files, bool non_empty) {
-    auto* object = release.get(field);
-    if (!yyjson_is_obj(object) || (non_empty && yyjson_obj_size(object) == 0)) {
-        return release.reject(field, non_empty
-            ? "expected a non-empty path-to-SHA-256 map"
-            : "expected a path-to-SHA-256 map");
-    }
-    std::size_t index, count;
-    yyjson_val *key, *value;
-    yyjson_obj_foreach(object, index, count, key, value) {
-        const auto path = json_string(key);
-        const auto digest = json_string(value);
-        if (!normalized_path(path, 128) || lower_ascii(path).find("bootstrap.bin") != std::string::npos ||
-            !sha256_valid(digest) || !files.try_emplace(std::string(path), digest).second) {
-            return release.reject(field, "invalid or duplicate fingerprint path or digest");
-        }
-    }
-    return true;
-}
-
-bool complete_kaihen_core_files(KaihenLayout layout, const std::map<std::string, std::string>& files) {
-    constexpr std::string_view prefixed[] = {
-        "kaihen/bin/game/main", "kaihen/bin/hen/main", "kaihen/bin/ro/main",
-    };
-    constexpr std::string_view legacy[] = {"game/main", "hen/main", "ro/main"};
-    const auto expected = layout == KaihenLayout::SdcardPrefixed
-        ? std::span<const std::string_view>(prefixed)
-        : std::span<const std::string_view>(legacy);
-    if (files.size() != expected.size()) return false;
-    for (const auto path : expected) {
-        if (!files.contains(std::string(path))) return false;
-    }
-    return true;
-}
-
-bool parse_kaihen(yyjson_val* object, KaihenMetadata& kaihen, std::string& error) {
-    const CatalogFields fields(object, "kaihen.", error);
-    if (!fields.closed({"repo_slug", "github_repo_id", "canonical_repo_url", "releases"}) ||
-        !fields.string("repo_slug", kaihen.repo_slug) ||
-        !fields.number("github_repo_id", kaihen.github_repo_id, 1) ||
-        !fields.string("canonical_repo_url", kaihen.canonical_repo_url)) {
-        return false;
-    }
-    if (kaihen.repo_slug != "ouncebrew/kaihen" ||
-        kaihen.canonical_repo_url != "https://github.com/ouncebrew/kaihen") {
-        return fields.reject("repo_slug / canonical_repo_url", "expected the official kaiHEN repository");
-    }
-    auto* releases = fields.get("releases");
-    if (!yyjson_is_arr(releases) || yyjson_arr_size(releases) > 32) {
-        return fields.reject("releases", "expected at most 32 release fingerprints");
-    }
-    std::size_t index, count;
-    yyjson_val* item;
-    yyjson_arr_foreach(releases, index, count, item) {
-        const CatalogFields release(item, "kaihen.releases[" + std::to_string(index) + "].", error);
-        KaihenReleaseFingerprint fingerprint;
-        if (!release.closed({"tag", "published_at", "layout", "required_files", "optional_files"}) ||
-            !release.string("tag", fingerprint.tag, 1, 128) ||
-            !release.timestamp("published_at", fingerprint.published_at_epoch) ||
-            !parse_fingerprint_files(release, "required_files", fingerprint.required_files, true) ||
-            !parse_fingerprint_files(release, "optional_files", fingerprint.optional_files, false)) {
-            return false;
-        }
-        const auto layout = json_string(release.get("layout"));
-        if (layout == "flat_legacy") fingerprint.layout = KaihenLayout::FlatLegacy;
-        else if (layout == "sdcard_prefixed") fingerprint.layout = KaihenLayout::SdcardPrefixed;
-        else return release.reject("layout", "expected flat_legacy or sdcard_prefixed");
-        if (!complete_kaihen_core_files(fingerprint.layout, fingerprint.required_files)) {
-            return release.reject("required_files", "expected complete core component set (ro, hen, game) for layout");
-        }
-        kaihen.releases.push_back(std::move(fingerprint));
-    }
-    return true;
-}
-
 } // namespace
 
 std::string_view embedded_catalog_json_bytes() {
@@ -456,7 +380,6 @@ bool parse_and_validate_catalog_json(std::string_view json, CatalogSnapshot& out
         if (!ids.insert(package.package_id).second) return fields.reject("packages", "duplicate package_id");
         candidate.packages.push_back(std::move(package));
     }
-    if (!parse_kaihen(fields.get("kaihen"), candidate.kaihen, out_error)) return false;
     out_snapshot = std::move(candidate);
     out_error.clear();
     return true;

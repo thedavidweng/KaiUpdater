@@ -173,7 +173,7 @@ void test_snapshot_precedence(const std::filesystem::path& build_dir) {
     assert(client.load_best_available_snapshot());
     assert(client.snapshot_source() == CatalogSnapshotSource::Embedded);
     assert(!embedded_catalog_json_bytes().empty());
-    assert(!client.snapshot()->packages.empty() && !client.snapshot()->kaihen.releases.empty());
+    assert(!client.snapshot()->packages.empty());
     const auto baseline_epoch = client.snapshot()->generated_at_epoch;
     assert(!client.is_catalog_fresh_for_batch() && client.should_auto_refresh(0));
     assert(http.requests.empty() && std::filesystem::is_empty(temp.path));
@@ -299,12 +299,6 @@ void test_candidate_rejections(const std::filesystem::path& build_dir) {
         {"\"install_type\":\"nro\"", "\"install_type\":\"nro\",\"zip_nro\":null"},
         {"\"nacp_lang_slot\":0", "\"nacp_lang_slot\":16"},
         {"2026-11-12T17:59:59Z", "2026-11-31T17:59:59Z"},
-        {"game/main", "game/../main"},
-        {"game/main", "game/BOOTSTRAP.BIN"},
-        {"\"ro/main\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"",
-         "\"extra/main\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\""},
-        {",\n                    \"ro/main\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"", ""},
-        {"\"optional_files\":{\"hbmenu.nro\"", "\"optional_files\":{},\"body\":{\"hbmenu.nro\""},
     };
     for (const auto& [from, to] : invalid_fields) {
         auto candidate = bytes;

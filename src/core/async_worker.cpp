@@ -840,16 +840,11 @@ void AsyncWorker::handle_release_notes(std::size_t index) {
 }
 
 void AsyncWorker::handle_kaihen_diagnostics() {
-    if (!snapshot()) {
-        (void)catalog_.load_best_available_snapshot();
-    }
     WorkerEvent event;
     event.kind = WorkerEvent::Kind::KaihenDiagnosticsLoaded;
     event.ok = true;
     event.recovery_required = recovery_required_;
-    const KaihenMetadata empty_meta{};
-    event.kaihen_sd = inspect_kaihen_sd_diagnostics(
-        snapshot() ? snapshot()->kaihen : empty_meta, sdmc_root_);
+    event.kaihen_sd = inspect_kaihen_sd_diagnostics(sdmc_root_);
     push_event(std::move(event));
 }
 

@@ -6,7 +6,7 @@
 
 KaiUpdater is a native homebrew update manager for Switch 2 consoles running kaiHEN. On first launch it finds `.nro` files already installed under `sdmc:/switch/` and matches them to a reviewed static catalog, with no JSON to write by hand. The catalog at `https://thedavidweng.github.io/KaiUpdater/v1/catalog.json` refreshes over HTTPS; an embedded copy of `catalog/v1/catalog.json` is the offline baseline when the network or the cache is unavailable.
 
-You can add an uncataloged GitHub app on the console with `swkbd`, confirm or switch a fork before the first install, and restore the upstream source later. Downloads are SHA-256 checked and applied through a recoverable file transaction. Catalog Single-NRO ZIPs (Contract 1) are extracted to the one declared `.nro` and then take the same path. kaiHEN runtime status, the SD release fingerprint, and `system.json` are read only; KaiUpdater never writes kaiHEN, `hbmenu`, plugins, or system files, and it does not update itself.
+You can add an uncataloged GitHub app on the console with `swkbd`, confirm or switch a fork before the first install, and restore the upstream source later. Downloads are SHA-256 checked and applied through a recoverable file transaction. Catalog Single-NRO ZIPs (Contract 1) are extracted to the one declared `.nro` and then take the same path. kaiHEN runtime status and `system.json` shared-library verification are read only; KaiUpdater never writes kaiHEN, `hbmenu`, plugins, or system files, and it does not update itself.
 
 The project is still experimental. Host C++ and Python suites, ASan/UBSan/TSan, `nro-inspect`, and the reproducible Docker Switch 2 `libounce` build plus artifact audit pass. Physical Switch 2 console acceptance is pending ([`docs/device-acceptance.md`](docs/device-acceptance.md)). Contract 2 Managed-Resource ZIP (`#9`) and self-update (`#11`) are deferred Post-v1.
 
@@ -70,7 +70,7 @@ To uninstall, delete `sdmc:/switch/KaiUpdater/` and `sdmc:/config/kaiupdater/` f
 - **Confirmation first:** Every install opens a dialog with the source, target path, release, asset, and verification method. Overwriting a newer or unknown local version, replacing a switched source, and reinstalling the same NACP version default to **Cancel**.
 - **Protected paths:** Writes to `sdmc:/kaihen/`, `sdmc:/hbmenu.nro`, the running `KaiUpdater.nro`, and anything outside `sdmc:/switch/*.nro` are refused.
 - **Recovery lock:** If an earlier install was interrupted and cannot be resolved automatically, new installs stay blocked until the files under `sdmc:/config/kaiupdater/tmp/` are inspected.
-- **Read-only kaiHEN:** Runtime status (`HenStatus` from `libkaihen`), the catalog SD fingerprint, and `sdmc:/kaihen/system.json` are inspection only. They are not a menu that writes those paths.
+- **Read-only kaiHEN:** View live status and IPC plugins through `libkaihen` and verify shared libraries against `sdmc:/kaihen/system.json`.
 - **Risk notice:** Experimental homebrew carries platform and account risks with no claims of undetectability or ban safety.
 
 ## Requesting Catalog Additions

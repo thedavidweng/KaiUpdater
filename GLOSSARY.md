@@ -27,8 +27,7 @@ Canonical terms used across specifications, ADRs, issues, code, and tests. Do no
 - **Single-NRO ZIP**: Contract 1 package (`#8`). A ZIP whose one declared `.nro` member is extracted with `switch-zlib` and installed through `TransactionInstaller`.
 - **Managed-Resource ZIP (Contract 2)**: Deferred Post-v1 (`#9`, C11). A reviewed package with resource mappings and ownership. Not implemented. Do not describe it as installable.
 - **Add App**: Console `swkbd` flow that accepts `owner/repo` or a GitHub release URL and installs one verified `.nro` not already covered by a binding.
-- **kaiHEN Release Fingerprint**: CI-generated hashes of SD-relative kaiHEN release files used for read-only identification. Compared locally; never written back.
-- **kaiHEN Diagnostics**: Read-only report of `libkaihen` `HenStatus` (16-byte layout, forward-compatible with the compiled `HEN_PROTOCOL_VERSION`), the SD fingerprint, and `sdmc:/kaihen/system.json` shared libraries. Inspection only.
+- **kaiHEN Diagnostics**: Read-only report of `libkaihen` `HenStatus` (16-byte layout, forward-compatible with the compiled `HEN_PROTOCOL_VERSION`) and verification of shared libraries declared in `sdmc:/kaihen/system.json`. Inspection only.
 
 ## Binary & Platform Terms
 

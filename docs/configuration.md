@@ -79,7 +79,7 @@ The token is only sent to `https://api.github.com/`. Use a fine-grained token wi
 | Unbind / Remove Custom Source | Selected app has a persisted binding or custom source | Removes the binding and custom source record without deleting the installed `.nro` on the SD card, then re-runs local identification. |
 | Select Release Asset | Custom release exposes multiple eligible `.nro` or Single-NRO ZIP assets | Opens an interactive picker so you can persist the exact asset filename in `custom_repos.json`. |
 | View Release Notes | The focused app has release metadata | Fetches release notes on demand with `ETag` / `If-None-Match` caching. Offline failures degrade inside the dialog without changing update status. |
-| kaiHEN System Diagnostics (Read-Only) | Always | Displays live `libkaihen` `HenStatus` and published IPC plugins, SD release fingerprint match, `hbmenu.nro` status, and `sdmc:/kaihen/system.json` shared-library verification. |
+| kaiHEN System Diagnostics (Read-Only) | Always | Displays live `libkaihen` `HenStatus` and published IPC plugins, and `sdmc:/kaihen/system.json` shared-library verification. |
 
 Ambiguous catalog matches open Confirm Source from **A** instead. Up and Down browse every candidate URL and channel before the binding is saved. Unconfirmed, stale, and local-hash-only custom packages stay out of **Y** batch updates.
 

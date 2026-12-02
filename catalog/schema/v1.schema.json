@@ -240,40 +240,6 @@
         }
       }
     },
-    "sha_path_map": {
-      "type": "object",
-      "additionalProperties": false,
-      "patternProperties": {
-        "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(/[A-Za-z0-9][A-Za-z0-9._-]{0,127})*$": {
-          "$ref": "#/$defs/sha256"
-        }
-      }
-    },
-    "KaihenReleaseFingerprint": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["tag", "published_at", "layout", "required_files", "optional_files"],
-      "properties": {
-        "tag": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128
-        },
-        "published_at": {
-          "$ref": "#/$defs/rfc3339_utc"
-        },
-        "layout": {
-          "type": "string",
-          "enum": ["flat_legacy", "sdcard_prefixed"]
-        },
-        "required_files": {
-          "$ref": "#/$defs/sha_path_map"
-        },
-        "optional_files": {
-          "$ref": "#/$defs/sha_path_map"
-        }
-      }
-    },
     "KaihenMetadata": {
       "type": "object",
       "additionalProperties": false,
@@ -292,11 +258,7 @@
           "const": "https://github.com/ouncebrew/kaihen"
         },
         "releases": {
-          "type": "array",
-          "maxItems": 32,
-          "items": {
-            "$ref": "#/$defs/KaihenReleaseFingerprint"
-          }
+          "const": []
         }
       }
     }
