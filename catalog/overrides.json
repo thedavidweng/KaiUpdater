@@ -13,6 +13,9 @@
       "zip_nro_member": "switch/akira.nro",
       "default_target_rel": "switch/akira.nro"
     },
+    "bad-apple-switch": {
+      "default_target_rel": "switch/bad-apple-switch/bad-apple-switch.nro"
+    },
     "blacklist-tool": {
       "default_target_rel": "switch/blacklist-tool/blacklist-tool-switch2.nro"
     },
@@ -145,6 +148,9 @@
     },
     "nxgallery": {
       "default_target_rel": "switch/NXGallery/NXGallery-hen.nro"
+    },
+    "ouncedonut": {
+      "default_target_rel": "switch/ouncedonut/Donut.nro"
     },
     "ouncemtp": {
       "default_target_rel": "switch/ouncemtp/ouncemtp.nro"
