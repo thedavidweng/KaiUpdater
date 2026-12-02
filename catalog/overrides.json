@@ -22,11 +22,18 @@
     "brewstore": {
       "default_target_rel": "switch/brewstore/brewstore.nro"
     },
+    "buttonbreak-switch2": {
+      "default_target_rel": "switch/ButtonBreakSwitch2/ButtonBreakSwitch2.nro"
+    },
     "cemu-nx2": {
       "default_target_rel": "switch/Cemu-NX2/cemu-switch2.nro"
     },
     "checkpoint": {
       "default_target_rel": "switch/Checkpoint/Checkpoint-hen.nro"
+    },
+    "cheeky-nands": {
+      "asset_glob": "cheeky-nands-switch2.nro",
+      "default_target_rel": "switch/cheeky-nands/cheeky-nands-switch2.nro"
     },
     "chocolate-doom-nx": {
       "default_target_rel": "switch/chocolate-doom-nx/doom.nro"
@@ -35,11 +42,21 @@
       "asset_glob": "chromium-nx2.nro",
       "default_target_rel": "switch/chromium-nx/chromium-nx2.nro"
     },
+    "dekopon": {
+      "default_target_rel": "switch/dekopon/dekopon.nro"
+    },
+    "devilutionx-switch2": {
+      "default_target_rel": "switch/devilutionx/devilutionx.nro"
+    },
     "dkc2-recomp": {
       "default_target_rel": "switch/DKC2Recomp-NX/dkc2-ounce.nro"
     },
     "dkc3-recomp": {
       "default_target_rel": "switch/DKC3Recomp-NX/dkc3-ounce.nro"
+    },
+    "dolphin-nx-naga": {
+      "asset_glob": "dolphin-nx2.nro",
+      "default_target_rel": "switch/dolphin-nx/dolphin-nx2.nro"
     },
     "dolphin-nx2": {
       "default_target_rel": "switch/dolphin-nx2/dolphin.nro"
@@ -73,12 +90,33 @@
     "iz2s-cheese": {
       "default_target_rel": "switch/iz2s-cheese/iz2s-cheese.nro"
     },
+    "iztwins2": {
+      "asset_glob": "IZtwiNS2-*.nro",
+      "default_target_rel": "switch/IZtwiNS2/IZtwiNS2.nro"
+    },
     "jksv-ns2": {
       "default_target_rel": "switch/JKSV-NS2/JKSV-NS2.nro"
+    },
+    "kaibench": {
+      "channel": "prerelease",
+      "asset_glob": "kaibench.nro",
+      "default_target_rel": "switch/kaibench/kaibench.nro"
+    },
+    "kaicanvas": {
+      "asset_glob": "KaiCanvas.nro",
+      "default_target_rel": "switch/kaicanvas/KaiCanvas.nro"
+    },
+    "kaicards": {
+      "asset_glob": "KaiCards.nro",
+      "default_target_rel": "switch/kaicards/KaiCards.nro"
     },
     "kaidump": {
       "asset_glob": "KaiDump.nro",
       "default_target_rel": "switch/KaiDump/KaiDump.nro"
+    },
+    "kaijam": {
+      "asset_glob": "KaiJam.nro",
+      "default_target_rel": "switch/kaijam/KaiJam.nro"
     },
     "kaikart": {
       "asset_glob": "KaiKart-*.nro",
@@ -118,12 +156,29 @@
     "melee-switch2-port": {
       "default_target_rel": "switch/melee-switch2-port/melee-switch2-port.nro"
     },
+    "melonds-nx2": {
+      "channel": "prerelease",
+      "default_target_rel": "switch/melonDS-NX2/melonDS-NX2.nro"
+    },
     "metroid-zero-mission-nx": {
       "asset_glob": "mzmnx-switch2.nro",
       "default_target_rel": "switch/Metroid-Zero-Mission-NX/mzmnx-switch2.nro"
     },
     "mgba-switch2": {
       "default_target_rel": "switch/mgba/mgba.nro"
+    },
+    "moader": {
+      "manual_update": {
+        "reason": "Pairs Moader.nro with resident kaiHEN plugin moader.nso; update manually.",
+        "targets": [
+          "switch/Moader/Moader.nro",
+          "switch/Moader.nro"
+        ]
+      }
+    },
+    "n-launcher": {
+      "asset_glob": "n-launcher.nro",
+      "default_target_rel": "switch/n-launcher/n-launcher.nro"
     },
     "nces-switch2": {
       "default_target_rel": "switch/nces-switch2/nces-switch2.nro"
@@ -139,15 +194,49 @@
     "nhse": {
       "default_target_rel": "switch/nhse/nhse.nro"
     },
+    "nx-torrent-player": {
+      "asset_glob": "NX2-torrent-player.nro",
+      "default_target_rel": "switch/NX-torrent-player/NX2-torrent-player.nro"
+    },
     "nx2-brerun": {
       "asset_glob": "nx2-brerun-v*.nro",
       "default_target_rel": "switch/nx2-brerun/nx2-brerun.nro"
+    },
+    "nx2-flow": {
+      "manual_update": {
+        "reason": "Requires custom kaiHEN HEN fork and companion standin.nso/nx2-game.nro; update manually.",
+        "targets": [
+          "switch/nx2-flow/nx2-flow.nro",
+          "switch/nx2-flow/nx2-game.nro"
+        ]
+      }
+    },
+    "nx2-layered": {
+      "manual_update": {
+        "reason": "Requires custom kaiHEN HEN fork, standin.nso, and two helper NROs; update manually.",
+        "targets": [
+          "switch/nx2-layered/nx2-layered-options.nro",
+          "switch/nx2-layered/nx2-layered-restore.nro"
+        ]
+      }
     },
     "nxengine-evo": {
       "default_target_rel": "switch/Ounce-NXEngine-Evo/Ounce-NXEngine-Evo.nro"
     },
     "nxgallery": {
       "default_target_rel": "switch/NXGallery/NXGallery-hen.nro"
+    },
+    "openrct2-switch": {
+      "asset_glob": "openrct2.nro",
+      "default_target_rel": "switch/openrct2/openrct2.nro"
+    },
+    "ouncecake-kaihen": {
+      "asset_glob": "ouncecake-card.nro",
+      "default_target_rel": "switch/ouncecake-card.nro"
+    },
+    "ouncecord": {
+      "asset_glob": "OunceCord.nro",
+      "default_target_rel": "switch/OunceCord/OunceCord.nro"
     },
     "ouncedonut": {
       "default_target_rel": "switch/ouncedonut/Donut.nro"
@@ -157,6 +246,10 @@
     },
     "ouncesx2": {
       "default_target_rel": "switch/OunceSX2/OunceSX2.nro"
+    },
+    "pkforge": {
+      "asset_glob": "PKForge.nro",
+      "default_target_rel": "switch/PKForge.nro"
     },
     "pksm": {
       "default_target_rel": "switch/PKSM/PKSM-hen.nro"
@@ -173,11 +266,24 @@
     "punktfunk": {
       "default_target_rel": "switch/punktfunk/punktfunk-switch2.nro"
     },
+    "s2-loader": {
+      "channel": "prerelease",
+      "asset_glob": "s2loader.nro",
+      "default_target_rel": "switch/s2loader.nro"
+    },
     "sdbench-nx2": {
       "install_type": "single_nro_zip",
       "asset_glob": "sdbench-nx2-*.zip",
       "zip_nro_member": "switch/sdbench.nro",
       "default_target_rel": "switch/sdbench.nro"
+    },
+    "seedswap": {
+      "asset_glob": "seedswap.nro",
+      "default_target_rel": "switch/seedswap.nro"
+    },
+    "sshd-switch2": {
+      "asset_glob": "sshd.nro",
+      "default_target_rel": "switch/sshd/sshd.nro"
     },
     "stremnx2": {
       "asset_glob": "stremnx-switch2.nro",
@@ -196,11 +302,23 @@
     "sw2snes": {
       "default_target_rel": "switch/SW2SNES/sw2snes.nro"
     },
+    "sw2store": {
+      "asset_glob": "sw2store.nro",
+      "default_target_rel": "switch/sw2store/sw2store.nro"
+    },
     "sw2transfer": {
       "default_target_rel": "switch/SW2Transfer/sw2transfer.nro"
     },
     "switch-internal-speakers": {
       "default_target_rel": "switch/switch_internal_speakers_nro/switch_internal_speakers_nro.nro"
+    },
+    "switch2-gamevault": {
+      "asset_glob": "game-vault-*.nro",
+      "default_target_rel": "switch/game-vault/game-vault.nro"
+    },
+    "switch2homebrew-store": {
+      "asset_glob": "Switch2Homebrew-Store-*.nro",
+      "default_target_rel": "switch/Switch2Homebrew-Store/Switch2Homebrew-Store.nro"
     },
     "switch2iptv": {
       "asset_glob": "IptvPlayerSwitch-switch2.nro",
@@ -233,6 +351,14 @@
     "vita3k-nx2-kalil": {
       "default_target_rel": "switch/Vita3K-nx2/Vita3K-switch2.nro"
     },
+    "warthog-switch2": {
+      "manual_update": {
+        "reason": "Ships menu XMLs and brokers.txt alongside warthog.nro; extract warthog-switch2-release.zip manually.",
+        "targets": [
+          "switch/warthog/warthog.nro"
+        ]
+      }
+    },
     "wiliwili-plus": {
       "asset_glob": "wiliwili-plus.nro",
       "default_target_rel": "switch/wiliwili-plus/wiliwili-plus.nro"
@@ -261,7 +387,7 @@
       "reason": "Requires a Contract 2 managed-resource archive."
     },
     "ouncebrew/kaihen": {
-      "reason": "Protected runtime. Reviewed only for read-only release fingerprints."
+      "reason": "Protected runtime. Read-only status via libkaihen and system.json only."
     },
     "ouncebrew/ounce-hbmenu": {
       "reason": "Protected homebrew menu."
@@ -271,9 +397,6 @@
     },
     "sh00kapic/pkforge-switch2": {
       "reason": "Ships multiple distinct flavor NROs in a single release without a canonical default variant."
-    },
-    "souldbminerr/openrct2-switch": {
-      "reason": "Requires a Contract 2 managed-resource archive."
     }
   }
 }

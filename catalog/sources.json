@@ -45,6 +45,13 @@
       "added_at": "2026-11-29T03:08:44Z"
     },
     {
+      "package_id": "buttonbreak-switch2",
+      "repo_slug": "StrongEnough295/ButtonBreakSwitch2",
+      "github_repo_id": 1469345825,
+      "canonical_repo_url": "https://github.com/StrongEnough295/ButtonBreakSwitch2",
+      "added_at": "2026-12-02T09:45:00Z"
+    },
+    {
       "package_id": "cemu-nx2",
       "repo_slug": "TheAJLive/Cemu-NX2",
       "github_repo_id": 1460296571,
@@ -57,6 +64,13 @@
       "github_repo_id": 1457269853,
       "canonical_repo_url": "https://github.com/wowilookgood/Checkpoint",
       "added_at": "2026-11-29T00:03:48Z"
+    },
+    {
+      "package_id": "cheeky-nands",
+      "repo_slug": "s8n/cheeky-nands",
+      "github_repo_id": 1470739914,
+      "canonical_repo_url": "https://github.com/s8n/cheeky-nands",
+      "added_at": "2026-12-02T09:45:00Z"
     },
     {
       "package_id": "chocolate-doom-nx",
@@ -73,6 +87,20 @@
       "added_at": "2026-11-29T05:49:34Z"
     },
     {
+      "package_id": "dekopon",
+      "repo_slug": "Olmectron/dekopon",
+      "github_repo_id": 1457750165,
+      "canonical_repo_url": "https://github.com/Olmectron/dekopon",
+      "added_at": "2026-12-02T09:45:00Z"
+    },
+    {
+      "package_id": "devilutionx-switch2",
+      "repo_slug": "Cerebral-Context/DevilutionX",
+      "github_repo_id": 1464681040,
+      "canonical_repo_url": "https://github.com/Cerebral-Context/DevilutionX",
+      "added_at": "2026-12-02T09:45:00Z"
+    },
+    {
       "package_id": "dkc2-recomp",
       "repo_slug": "souldbminerr/DKC2Recomp-NX",
       "github_repo_id": 1362010923,
@@ -85,6 +113,13 @@
       "github_repo_id": 1363335874,
       "canonical_repo_url": "https://github.com/souldbminerr/DKC3Recomp-NX",
       "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "dolphin-nx-naga",
+      "repo_slug": "NaGaa95/dolphin-nx",
+      "github_repo_id": 1312593117,
+      "canonical_repo_url": "https://github.com/NaGaa95/dolphin-nx",
+      "added_at": "2026-12-02T09:45:00Z"
     },
     {
       "package_id": "dolphin-nx2",
@@ -150,6 +185,13 @@
       "added_at": "2026-11-29T03:08:44Z"
     },
     {
+      "package_id": "iztwins2",
+      "repo_slug": "byizmysh/IZtwiNS2",
+      "github_repo_id": 1470959480,
+      "canonical_repo_url": "https://github.com/byizmysh/IZtwiNS2",
+      "added_at": "2026-12-02T09:45:00Z"
+    },
+    {
       "package_id": "jksv-ns2",
       "repo_slug": "Aster145/JKSV-NS2",
       "github_repo_id": 1457443899,
@@ -157,11 +199,39 @@
       "added_at": "2026-11-29T03:08:44Z"
     },
     {
+      "package_id": "kaibench",
+      "repo_slug": "thedavidweng/KaiBench",
+      "github_repo_id": 1475048087,
+      "canonical_repo_url": "https://github.com/thedavidweng/KaiBench",
+      "added_at": "2026-12-02T09:45:00Z"
+    },
+    {
+      "package_id": "kaicanvas",
+      "repo_slug": "mizuiroame/kaicanvas",
+      "github_repo_id": 1479762399,
+      "canonical_repo_url": "https://github.com/mizuiroame/kaicanvas",
+      "added_at": "2026-12-02T09:45:00Z"
+    },
+    {
+      "package_id": "kaicards",
+      "repo_slug": "mizuiroame/kaicards",
+      "github_repo_id": 1476146617,
+      "canonical_repo_url": "https://github.com/mizuiroame/kaicards",
+      "added_at": "2026-12-02T09:45:00Z"
+    },
+    {
       "package_id": "kaidump",
       "repo_slug": "BlafKing/KaiDump",
       "github_repo_id": 1463288260,
       "canonical_repo_url": "https://github.com/BlafKing/KaiDump",
       "added_at": "2026-11-29T05:49:34Z"
+    },
+    {
+      "package_id": "kaijam",
+      "repo_slug": "mizuiroame/kaijam",
+      "github_repo_id": 1479751403,
+      "canonical_repo_url": "https://github.com/mizuiroame/kaijam",
+      "added_at": "2026-12-02T09:45:00Z"
     },
     {
       "package_id": "kaikart",
@@ -241,6 +311,13 @@
       "added_at": "2026-11-29T03:08:44Z"
     },
     {
+      "package_id": "melonds-nx2",
+      "repo_slug": "Clutch0011/melonDS-NX2",
+      "github_repo_id": 1474649735,
+      "canonical_repo_url": "https://github.com/Clutch0011/melonDS-NX2",
+      "added_at": "2026-12-02T09:45:00Z"
+    },
+    {
       "package_id": "metroid-zero-mission-nx",
       "repo_slug": "JJTapiaXX/Metroid-Zero-Mission-NX",
       "github_repo_id": 1415308964,
@@ -253,6 +330,21 @@
       "github_repo_id": 1457260262,
       "canonical_repo_url": "https://github.com/wowilookgood/mgba",
       "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "moader",
+      "repo_slug": "H644b/Moader",
+      "github_repo_id": 1458421689,
+      "canonical_repo_url": "https://github.com/H644b/Moader",
+      "added_at": "2026-12-02T09:45:00Z",
+      "notes": "Catalog manual_update: pairs Moader.nro with resident kaiHEN plugin moader.nso."
+    },
+    {
+      "package_id": "n-launcher",
+      "repo_slug": "davidkalil10/n-launcher",
+      "github_repo_id": 1472006328,
+      "canonical_repo_url": "https://github.com/davidkalil10/n-launcher",
+      "added_at": "2026-12-02T09:45:00Z"
     },
     {
       "package_id": "nces-switch2",
@@ -283,11 +375,34 @@
       "added_at": "2026-11-29T03:08:44Z"
     },
     {
+      "package_id": "nx-torrent-player",
+      "repo_slug": "shodowlo/NX-torrent-player",
+      "github_repo_id": 1305526085,
+      "canonical_repo_url": "https://github.com/shodowlo/NX-torrent-player",
+      "added_at": "2026-12-02T09:45:00Z"
+    },
+    {
       "package_id": "nx2-brerun",
       "repo_slug": "byizmysh/nx2-brerun",
       "github_repo_id": 1473471962,
       "canonical_repo_url": "https://github.com/byizmysh/nx2-brerun",
       "added_at": "2026-11-29T05:49:34Z"
+    },
+    {
+      "package_id": "nx2-flow",
+      "repo_slug": "Olmectron/nx2-flow",
+      "github_repo_id": 1472501087,
+      "canonical_repo_url": "https://github.com/Olmectron/nx2-flow",
+      "added_at": "2026-12-02T09:45:00Z",
+      "notes": "Catalog manual_update: requires custom kaiHEN HEN fork and companion standin.nso/nx2-game.nro."
+    },
+    {
+      "package_id": "nx2-layered",
+      "repo_slug": "Olmectron/nx2-layered",
+      "github_repo_id": 1476051510,
+      "canonical_repo_url": "https://github.com/Olmectron/nx2-layered",
+      "added_at": "2026-12-02T09:45:00Z",
+      "notes": "Catalog manual_update: requires custom kaiHEN HEN fork, standin.nso, and two helper NROs."
     },
     {
       "package_id": "nxengine-evo",
@@ -302,6 +417,27 @@
       "github_repo_id": 1457261433,
       "canonical_repo_url": "https://github.com/wowilookgood/NXGallery",
       "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "openrct2-switch",
+      "repo_slug": "souldbminerr/OpenRCT2-Switch",
+      "github_repo_id": 1459269358,
+      "canonical_repo_url": "https://github.com/souldbminerr/OpenRCT2-Switch",
+      "added_at": "2026-12-02T09:45:00Z"
+    },
+    {
+      "package_id": "ouncecake-kaihen",
+      "repo_slug": "xiangpenpendexiaoye/OunceCake-kaiHEN-full",
+      "github_repo_id": 1477274715,
+      "canonical_repo_url": "https://github.com/xiangpenpendexiaoye/OunceCake-kaiHEN-full",
+      "added_at": "2026-12-02T09:45:00Z"
+    },
+    {
+      "package_id": "ouncecord",
+      "repo_slug": "nyathea/OunceCord",
+      "github_repo_id": 1461764572,
+      "canonical_repo_url": "https://github.com/nyathea/OunceCord",
+      "added_at": "2026-12-02T09:45:00Z"
     },
     {
       "package_id": "ouncedonut",
@@ -324,6 +460,13 @@
       "github_repo_id": 1457445040,
       "canonical_repo_url": "https://github.com/nyathea/OunceSX2",
       "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "pkforge",
+      "repo_slug": "silver115/PKForge-Switch2",
+      "github_repo_id": 1473093775,
+      "canonical_repo_url": "https://github.com/silver115/PKForge-Switch2",
+      "added_at": "2026-12-02T09:45:00Z"
     },
     {
       "package_id": "pksm",
@@ -361,11 +504,33 @@
       "added_at": "2026-11-29T03:08:44Z"
     },
     {
+      "package_id": "s2-loader",
+      "repo_slug": "flex36ty/S2-Loader",
+      "github_repo_id": 1480087644,
+      "canonical_repo_url": "https://github.com/flex36ty/S2-Loader",
+      "added_at": "2026-12-02T09:45:00Z"
+    },
+    {
       "package_id": "sdbench-nx2",
       "repo_slug": "OverkillLabs3/sdbench-nx2",
       "github_repo_id": 1467004607,
       "canonical_repo_url": "https://github.com/OverkillLabs3/sdbench-nx2",
       "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "seedswap",
+      "repo_slug": "Hinoaaaaaf212/SeedSwap",
+      "github_repo_id": 1469463649,
+      "canonical_repo_url": "https://github.com/Hinoaaaaaf212/SeedSwap",
+      "added_at": "2026-12-02T09:45:00Z",
+      "notes": "v1.3.0+ ships standalone seedswap.nro for kaiHEN."
+    },
+    {
+      "package_id": "sshd-switch2",
+      "repo_slug": "shubshub/sshd-switch2",
+      "github_repo_id": 1472565808,
+      "canonical_repo_url": "https://github.com/shubshub/sshd-switch2",
+      "added_at": "2026-12-02T09:45:00Z"
     },
     {
       "package_id": "stremnx2",
@@ -403,6 +568,13 @@
       "added_at": "2026-11-29T03:08:44Z"
     },
     {
+      "package_id": "sw2store",
+      "repo_slug": "theeteempire/sw2store-catalog",
+      "github_repo_id": 1476108567,
+      "canonical_repo_url": "https://github.com/theeteempire/sw2store-catalog",
+      "added_at": "2026-12-02T09:45:00Z"
+    },
+    {
       "package_id": "sw2transfer",
       "repo_slug": "Rodpad/SW2Transfer",
       "github_repo_id": 1462043758,
@@ -415,6 +587,20 @@
       "github_repo_id": 1455863427,
       "canonical_repo_url": "https://github.com/souldbminerr/switch_internal_speakers_nro",
       "added_at": "2026-11-29T00:03:48Z"
+    },
+    {
+      "package_id": "switch2-gamevault",
+      "repo_slug": "flex36ty/switch2-gamevault",
+      "github_repo_id": 1463491459,
+      "canonical_repo_url": "https://github.com/flex36ty/switch2-gamevault",
+      "added_at": "2026-12-02T09:45:00Z"
+    },
+    {
+      "package_id": "switch2homebrew-store",
+      "repo_slug": "coldbreathAI/Switch2Homebrew-Store",
+      "github_repo_id": 1469454319,
+      "canonical_repo_url": "https://github.com/coldbreathAI/Switch2Homebrew-Store",
+      "added_at": "2026-12-02T09:45:00Z"
     },
     {
       "package_id": "switch2iptv",
@@ -471,6 +657,14 @@
       "github_repo_id": 1463566509,
       "canonical_repo_url": "https://github.com/davidkalil10/Vita3K-nx2",
       "added_at": "2026-11-29T03:08:44Z"
+    },
+    {
+      "package_id": "warthog-switch2",
+      "repo_slug": "thedavidweng/warthog-switch2",
+      "github_repo_id": 1471756177,
+      "canonical_repo_url": "https://github.com/thedavidweng/warthog-switch2",
+      "added_at": "2026-12-02T09:45:00Z",
+      "notes": "Catalog manual_update: Contract 2 archive ships menu XMLs and brokers.txt alongside warthog.nro."
     },
     {
       "package_id": "wiliwili-plus",
