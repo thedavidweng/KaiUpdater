@@ -23,7 +23,7 @@ recovery checks, and keep the backups until recovery and persistence are verifie
 |---|---|
 | **Latest hardware-tested commit** | `a81709ae91315f2b08cf38c4a1260f3a2cce7b7d` (G2.7 ZIP update) |
 | **Latest hardware-tested `KaiUpdater.nro` SHA-256** | `9127ae260280335b96a25614ea967f342fbb3f2c80098cf5286fbcc1ba736b40` |
-| **Firmware / `kaiHEN` version** | `not tested` |
+| **Firmware / `kaiHEN` version** | Switch 2 firmware `23.0.1` (confirmed on console; `libounce` `hosversionGet()` compatibility fallback `20.0.0` is omitted) / `kaiHEN` live runtime version `not tested` |
 | **`[ounce]` SDK pins** | `libounce 20261127-1`, `libkaihen 20261127.1-1` |
 
 ### CI candidate and SD preflight
@@ -67,7 +67,8 @@ recovery checks, and keep the backups until recovery and persistence are verifie
 
 | # | Acceptance Criterion | Status | Notes |
 |---:|---|---|---|
-| 1 | Single `.nro` download streams to `tmp/`, verifies SHA-256 + `NRO0`/`MOD0`/`OUN0 (platform=2)`/`ASET`, checks SD space, and commits via write-ahead journal and backup preservation (crash recovery, not hardware power-loss atomicity). | `pass` | KaiDump 1.0.5 → 1.1.1 after clock correction. Final NRO and state record hashes matched. Interruption recovery is tracked in G2.5. |
+| 1a | Single `.nro` download, SHA-256 verification, and install commit on a disposable target. | `pass` | KaiDump 1.0.5 → 1.1.1 after clock correction. Final NRO and schema-v2 state record hashes matched, and `tmp/` was clean afterward. |
+| 1b | Direct on-console observation of mid-flight `tmp/` staging, `NRO0`/`MOD0`/`OUN0 (platform=2)`/`ASET` rejection, SD free-space rejection, write-ahead journal files, and backup preservation (crash recovery, not hardware power-loss atomicity). | `not tested` | Covered off-console by host fault-injection tests; console interruption and invalid-binary checks remain tracked in G2.5 and G2.9. |
 | 2 | Canceling mid-download (`B`) leaves the existing `.nro` untouched and cleans temporary files. | `not tested` | |
 | 3 | Batch update (`Y`) updates only confirmed, verified, fresh catalog or release entries and skips up to date, stale, rate-limited, asset-changed, locally newer, unknown version, ambiguous, missing checksum, unauthorized, unconfirmed, and unverified assets. | `not tested` | |
 | 4 | Modifying or replacing a bound `.nro` externally (`X` refresh forces full SHA-256 re-verification even if size/mtime collide) invalidates `state.json`, re-reads `NACP`, and sets `reconfirmation_required` unless the new hash matches a verified artifact of the bound repository. | `not tested` | |

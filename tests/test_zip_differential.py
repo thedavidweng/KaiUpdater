@@ -120,7 +120,8 @@ class ZipDifferentialTests(unittest.TestCase):
                     text=True,
                     timeout=15,
                 )
-                self.assertNotEqual(proc.returncode, 0, msg=f"{binary} unexpectedly accepted {member}")
+                self.assertEqual(proc.returncode, 1, msg=f"{binary} exit={proc.returncode} stderr={proc.stderr!r}")
+                self.assertTrue(proc.stderr.strip(), msg=f"{binary} rejected {member} without diagnostic")
                 self.assertFalse(cpp_out.exists())
 
     def test_valid_store_deflate_zip64_docs_and_streaming_parity(self) -> None:
@@ -163,8 +164,8 @@ class ZipDifferentialTests(unittest.TestCase):
         streaming_zip = build_streaming_data_descriptor_zip("switch/stream.nro", small_nro)
         self.assert_valid_parity(streaming_zip, "switch/stream.nro", small_nro)
 
-        # A Unicode comment does not rename the member.
-        info = zipfile.ZipInfo("switch/Étude.nro")
+        # A UTF-8 filename outside CP437 with a Unicode comment preserves the member name.
+        info = zipfile.ZipInfo("switch/雪.nro")
         info.comment = b"Release notes"
         comment = "Édition".encode("utf-8")
         info.extra = struct.pack("<HHBI", 0x6375, len(comment) + 5, 1,
@@ -172,7 +173,9 @@ class ZipDifferentialTests(unittest.TestCase):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr(info, small_nro)
-        self.assert_valid_parity(buf.getvalue(), "switch/Étude.nro", small_nro)
+        with zipfile.ZipFile(io.BytesIO(buf.getvalue()), "r") as zf_in:
+            self.assertTrue(zf_in.getinfo("switch/雪.nro").flag_bits & 0x800)
+        self.assert_valid_parity(buf.getvalue(), "switch/雪.nro", small_nro)
 
     def test_rejected_policy_and_corrupt_archives_parity(self) -> None:
         nro = make_switch2_nro("1.0.0")
@@ -228,7 +231,8 @@ class ZipDifferentialTests(unittest.TestCase):
                     out = Path(tmp) / "out.nro"
                     proc = subprocess.run([binary, "--extract-zip", zpath, out, "switch/app.nro"],
                                           capture_output=True, text=True, timeout=15)
-                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertEqual(proc.returncode, 1, msg=f"{binary} exit={proc.returncode} stderr={proc.stderr!r}")
+                    self.assertTrue(proc.stderr.strip())
                     self.assertFalse(out.exists())
 
         # 6. Corrupted payload byte (CRC mismatch)

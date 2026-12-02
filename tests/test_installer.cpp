@@ -863,6 +863,7 @@ struct ZipMember {
     bool override_crc = false;
     std::uint32_t lie_uncompressed = 0;
     bool lie_size = false;
+    bool raw_payload = false;
 };
 
 void append_u16(std::vector<std::uint8_t>& out, std::uint16_t v) {
@@ -895,7 +896,8 @@ std::vector<std::uint8_t> build_zip(const std::vector<ZipMember>& members) {
     std::vector<std::uint8_t> local;
     std::vector<std::uint8_t> central;
     for (const ZipMember& member : members) {
-        std::vector<std::uint8_t> payload = member.method == 8 ? deflate_raw(member.data) : member.data;
+        std::vector<std::uint8_t> payload = (member.method == 8 && !member.raw_payload)
+            ? deflate_raw(member.data) : member.data;
         const std::uint32_t crc = member.override_crc
             ? member.crc_override
             : static_cast<std::uint32_t>(::crc32(
@@ -1433,7 +1435,7 @@ void test_malformed_zip_corpus() {
         malformed.push_back(build_zip({special}));
     }
 
-    // 12. Overflow-safe ratio check with huge ZIP64 compressed_size * max_expansion_ratio
+    // 12. Overflow-safe ratio check, max_entries ceiling enforcement, and truncated Deflate stream
     {
         const auto zpath = tmp / "ratio.zip";
         std::vector<std::uint8_t> big(8192, 0);
@@ -1451,6 +1453,40 @@ void test_malformed_zip_corpus() {
         const auto dest = tmp / "out.nro";
         assert(!kaiupdater::extract_single_nro_from_zip(
             zpath, dest, "", "", zero_ratio, sha, sz, err));
+        assert(!std::filesystem::exists(dest));
+
+        // Overrides above the compiled ceiling are explicitly rejected.
+        kaiupdater::ZipExtractLimits too_many;
+        too_many.max_entries = kaiupdater::kMaxZipEntriesCeiling + 44;
+        assert(!kaiupdater::extract_single_nro_from_zip(
+            zpath, dest, "", "", too_many, sha, sz, err));
+        assert(err.find("ceiling") != std::string::npos);
+        assert(!std::filesystem::exists(dest));
+
+        // Deflate stream delivering all expected bytes + matching CRC-32/size but missing BFINAL/Z_STREAM_END.
+        ZipMember truncated_deflate;
+        truncated_deflate.name = "switch/app.nro";
+        truncated_deflate.method = 8;
+        truncated_deflate.raw_payload = true;
+        truncated_deflate.override_crc = true;
+        truncated_deflate.crc_override = static_cast<std::uint32_t>(
+            ::crc32(0L, reinterpret_cast<const Bytef*>(nro.data()), static_cast<uInt>(nro.size())));
+        truncated_deflate.lie_size = true;
+        truncated_deflate.lie_uncompressed = static_cast<std::uint32_t>(nro.size());
+        const auto nro_len = static_cast<std::uint16_t>(nro.size());
+        const auto nro_nlen = static_cast<std::uint16_t>(~nro_len);
+        truncated_deflate.data.push_back(0x00); // BFINAL=0, BTYPE=00 (non-final stored block)
+        truncated_deflate.data.push_back(static_cast<std::uint8_t>(nro_len & 0xFFu));
+        truncated_deflate.data.push_back(static_cast<std::uint8_t>(nro_len >> 8));
+        truncated_deflate.data.push_back(static_cast<std::uint8_t>(nro_nlen & 0xFFu));
+        truncated_deflate.data.push_back(static_cast<std::uint8_t>(nro_nlen >> 8));
+        truncated_deflate.data.insert(truncated_deflate.data.end(), nro.begin(), nro.end());
+        const auto trunc_zip = tmp / "truncated_deflate.zip";
+        write_bytes(trunc_zip, build_zip({truncated_deflate}));
+        err.clear();
+        assert(!kaiupdater::extract_single_nro_from_zip(
+            trunc_zip, dest, "switch/app.nro", nro_hash, {}, sha, sz, err));
+        assert(!err.empty());
         assert(!std::filesystem::exists(dest));
     }
 

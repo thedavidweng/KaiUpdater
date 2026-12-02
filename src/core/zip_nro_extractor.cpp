@@ -150,6 +150,9 @@ bool extract_single_nro_from_zip(const std::filesystem::path& zip_path,
         return false;
     };
 
+    if (limits.max_entries == 0 || limits.max_entries > kMaxZipEntriesCeiling) {
+        return reject("ZIP max_entries exceeds the compiled Contract 1 ceiling");
+    }
     const auto expected_hash = normalize_sha256_hex(expected_extracted_nro_sha256);
     if (!expected_extracted_nro_sha256.empty() && !expected_hash) {
         return reject("expected_extracted_nro_sha256 is not valid SHA-256");

@@ -77,8 +77,16 @@ TSAN_LIBZIP := $(HOST_BUILD)/libzip-tsan/lib/libzip.a
 SWITCH_LIBZIP := $(BUILD)/libzip/lib/libzip.a
 
 # Extract the pinned release offline and use upstream's own CMake configuration.
-$(BUILD)/libzip-src/CMakeLists.txt $(HOST_BUILD)/libzip-src/CMakeLists.txt: $(LIBZIP_SOURCE) $(LIBZIP_PATCH)
-	rm -rf $(@D)
+# Invalidate the corresponding CMake build trees when the tarball or patch changes.
+$(HOST_BUILD)/libzip-src/CMakeLists.txt: $(LIBZIP_SOURCE) $(LIBZIP_PATCH)
+	rm -rf $(@D) $(HOST_BUILD)/libzip $(HOST_BUILD)/libzip-asan $(HOST_BUILD)/libzip-tsan
+	mkdir -p $(@D)
+	tar -xf $(LIBZIP_SOURCE) -C $(@D) --strip-components=1
+	patch -s -d $(@D) -p1 < $(LIBZIP_PATCH)
+	touch $@
+
+$(BUILD)/libzip-src/CMakeLists.txt: $(LIBZIP_SOURCE) $(LIBZIP_PATCH)
+	rm -rf $(@D) $(BUILD)/libzip
 	mkdir -p $(@D)
 	tar -xf $(LIBZIP_SOURCE) -C $(@D) --strip-components=1
 	patch -s -d $(@D) -p1 < $(LIBZIP_PATCH)

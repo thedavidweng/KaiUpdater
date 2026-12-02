@@ -43,8 +43,7 @@ from GPL-licensed repositories:
   [`LICENSES/libnx-ISC.txt`](LICENSES/libnx-ISC.txt)), with bundled `mimalloc`
   under the MIT License ([`LICENSES/mimalloc-MIT.txt`](LICENSES/mimalloc-MIT.txt)).
 - **`libkaihen` (`20261127.1-1`)**: Licensed under the ISC License
-  ([`LICENSES/kaihen-ISC.txt`](LICENSES/kaihen-ISC.txt); installed in the
-  toolchain container for SDK parity, not linked by `KaiUpdater.nro`; C10 plans read-only status linkage).
+  ([`LICENSES/kaihen-ISC.txt`](LICENSES/kaihen-ISC.txt); read-only client headers `<kaihen.h>` / `kaihen/protocol.h` used for live runtime diagnostics; KaiUpdater never mutates kaiHEN).
 
 `switch-libarchive` (`3.7.2-7`, BSD-2-Clause) is installed but not linked.
 See the [ZIP dependency evaluation](docs/zip-dependency-evaluation.md) for the port's build and reader results.
