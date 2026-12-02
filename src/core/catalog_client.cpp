@@ -228,6 +228,50 @@ bool parse_asset(const CatalogFields& fields, CatalogAsset& asset) {
     return true;
 }
 
+bool parse_manual_updates(yyjson_val* array, std::vector<CatalogManualUpdate>& out, std::string& error) {
+    if (!array) return true;
+    if (!yyjson_is_arr(array)) {
+        error = "catalog.manual_updates: expected an array";
+        return false;
+    }
+    std::unordered_set<std::string> repos;
+    std::unordered_set<std::uint64_t> repo_ids;
+    std::unordered_set<std::string> targets;
+    std::size_t i, count;
+    yyjson_val* row;
+    yyjson_arr_foreach(array, i, count, row) {
+        CatalogManualUpdate record;
+        const CatalogFields fields(row, "catalog.manual_updates[" + std::to_string(i) + "].", error);
+        if (!fields.closed({"repo_slug", "github_repo_id", "targets", "reason"}) ||
+            !fields.string("repo_slug", record.repo_slug, 1) ||
+            !fields.number("github_repo_id", record.github_repo_id, 1) ||
+            !fields.string("reason", record.reason, 1, 256)) return false;
+        if (!is_eligible_repo(record.repo_slug) || !repos.insert(lower_ascii(record.repo_slug)).second ||
+            !repo_ids.insert(record.github_repo_id).second) {
+            return fields.reject("repo_slug", "expected a unique eligible repository");
+        }
+        if (std::ranges::any_of(record.reason, control_char)) {
+            return fields.reject("reason", "expected a single line");
+        }
+        auto* paths = fields.get("targets");
+        if (!yyjson_is_arr(paths) || yyjson_arr_size(paths) == 0 || yyjson_arr_size(paths) > 16) {
+            return fields.reject("targets", "expected 1 to 16 NRO paths");
+        }
+        std::size_t j, path_count;
+        yyjson_val* item;
+        yyjson_arr_foreach(paths, j, path_count, item) {
+            const auto target = json_string(item);
+            if (!normalized_path(target, 128) || !is_authorized_v1_nro_target(target) ||
+                !is_eligible_component(target) || !targets.insert(lower_ascii(target)).second) {
+                return fields.reject("targets", "expected unique normalized SD NRO paths");
+            }
+            record.targets.emplace_back(target);
+        }
+        out.push_back(std::move(record));
+    }
+    return true;
+}
+
 bool parse_package(yyjson_val* object, const std::string& path,
                    CatalogPackageRecord& package, std::string& error) {
     const CatalogFields fields(object, path, error);
@@ -365,7 +409,7 @@ bool parse_and_validate_catalog_json(std::string_view json, CatalogSnapshot& out
     if (!fields.number("schema_version", candidate.schema_version, 1, 1)) {
         return fields.reject("schema_version", "unsupported catalog version, expected integer 1");
     }
-    if (!fields.closed({"schema_version", "generated_at", "packages", "kaihen"}) ||
+    if (!fields.closed({"schema_version", "generated_at", "packages", "kaihen", "manual_updates"}) ||
         !fields.timestamp("generated_at", candidate.generated_at_epoch)) {
         return false;
     }
@@ -380,9 +424,25 @@ bool parse_and_validate_catalog_json(std::string_view json, CatalogSnapshot& out
         if (!ids.insert(package.package_id).second) return fields.reject("packages", "duplicate package_id");
         candidate.packages.push_back(std::move(package));
     }
+    if (!parse_manual_updates(fields.get("manual_updates"), candidate.manual_updates, out_error)) return false;
     out_snapshot = std::move(candidate);
     out_error.clear();
     return true;
+}
+
+const CatalogManualUpdate* find_manual_update(const CatalogSnapshot* snapshot, std::string_view target,
+                                              std::string_view repo, std::uint64_t repo_id) {
+    if (!snapshot) return nullptr;
+    const auto repo_key = lower_ascii(repo);
+    const auto target_key = lower_ascii(target);
+    const auto match = std::ranges::find_if(snapshot->manual_updates, [&](const auto& record) {
+        return (repo_id != 0 && repo_id == record.github_repo_id) ||
+            (!repo_key.empty() && repo_key == lower_ascii(record.repo_slug)) ||
+            (!target_key.empty() && std::ranges::any_of(record.targets, [&](const auto& path) {
+                return target_key == lower_ascii(path);
+            }));
+    });
+    return match == snapshot->manual_updates.end() ? nullptr : &*match;
 }
 
 namespace {

@@ -224,6 +224,21 @@ bool SourceBindingStore::load(const std::filesystem::path& path, std::string& er
             loaded.unbound_targets.insert(*target);
         }
     }
+    if (auto* manual = yyjson_obj_get(yyjson_doc_get_root(doc.get()), "manual_update_targets")) {
+        if (!yyjson_is_arr(manual)) {
+            error = "Invalid manual update targets in bindings.json";
+            return false;
+        }
+        yyjson_arr_foreach(manual, i, count, row) {
+            const auto* raw = yyjson_get_str(row);
+            const auto target = raw ? normalize_sdmc_relative_path(std::string_view(raw, yyjson_get_len(row))) : std::nullopt;
+            if (!target || !is_authorized_v1_nro_target(*target) || !is_eligible_component(*target)) {
+                error = "Invalid manual update target in bindings.json";
+                return false;
+            }
+            loaded.manual_update_targets.insert(*target);
+        }
+    }
     if (!discard_metadata_predecessor(path, error)) return false;
     *this = std::move(loaded);
     return true;
@@ -246,6 +261,10 @@ bool SourceBindingStore::save(const std::filesystem::path& path, std::string& er
     if (!unbound_targets.empty()) {
         auto* unbound = yyjson_mut_obj_add_arr(doc.get(), yyjson_mut_doc_get_root(doc.get()), "unbound_targets");
         for (const auto& target : unbound_targets) yyjson_mut_arr_add_strcpy(doc.get(), unbound, target.c_str());
+    }
+    if (!manual_update_targets.empty()) {
+        auto* manual = yyjson_mut_obj_add_arr(doc.get(), yyjson_mut_doc_get_root(doc.get()), "manual_update_targets");
+        for (const auto& target : manual_update_targets) yyjson_mut_arr_add_strcpy(doc.get(), manual, target.c_str());
     }
     return save_rows(path, doc, error);
 }

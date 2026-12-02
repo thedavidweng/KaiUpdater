@@ -336,6 +336,15 @@ class RefreshTests(unittest.TestCase):
                 self.assertEqual(self.run_refresh(override=ZIP_OVERRIDE)["packages"], [])
                 self.assertEqual(self.cache["inspections"], {})
 
+    def test_manual_update_removes_managed_package_without_downloading(self):
+        previous = self.run_refresh()
+        self.client.downloads.clear()
+        policy = {"reason": "Install both files together.", "targets": ["switch/example.nro", "switch/example/loader.nro"]}
+        result = self.run_refresh(override={"manual_update": policy}, previous=previous)
+        self.assertEqual(self.client.downloads, [])
+        self.assertEqual(result["packages"], [])
+        self.assertEqual(result["manual_updates"], [{"repo_slug": SLUG, "github_repo_id": SOURCE["github_repo_id"], **policy}])
+
     def test_transient_failure_retains_last_verified_record_verbatim(self):
         previous = self.run_refresh()
         for error in (GitHubError("GitHub HTTP 503", transient=True),

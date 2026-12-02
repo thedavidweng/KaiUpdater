@@ -50,6 +50,8 @@ struct ManagedAppStatus {
     std::string remote_nacp_version;
     bool has_custom_source = false;
     bool identity_conflict = false;
+    bool manual_update_by_user = false;
+    bool manual_update_by_catalog = false;
     bool auto_batch_eligible = true;
     bool explicit_install_confirmation = false;
 };

@@ -22,6 +22,10 @@
     },
     "kaihen": {
       "$ref": "#/$defs/KaihenMetadata"
+    },
+    "manual_updates": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/CatalogManualUpdate" }
     }
   },
   "$defs": {
@@ -48,6 +52,23 @@
         },
         "normalized_author": {
           "type": "string"
+        }
+      }
+    },
+    "CatalogManualUpdate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repo_slug", "github_repo_id", "reason", "targets"],
+      "properties": {
+        "repo_slug": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" },
+        "github_repo_id": { "type": "integer", "minimum": 1 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/normalized_sd_path" }
         }
       }
     },

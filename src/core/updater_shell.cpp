@@ -15,6 +15,8 @@ constexpr std::string_view kDiagnosticsMenuItem = "kaiHEN System Diagnostics (Re
 constexpr std::string_view kNotesMenuItem = "View Release Notes";
 constexpr std::string_view kAssetMenuItem = "Select Release Asset";
 constexpr std::string_view kUnbindMenuItem = "Unbind / Remove Custom Source";
+constexpr std::string_view kSetManualUpdate = "Update Manually";
+constexpr std::string_view kResumeManagedUpdates = "Resume KaiUpdater Updates";
 constexpr std::string_view kChannelMenuPrefix = "Switch Channel: ";
 
 struct ScopedTeardowns {
@@ -130,8 +132,10 @@ void UpdaterController::refresh_rows() {
         switch (view_.active_filter) {
         case InventoryFilter::Updates: visible = update; break;
         case InventoryFilter::UpToDate: visible = app.status == UpdateStatus::UpToDate; break;
-        case InventoryFilter::Unidentified: visible = !app.binding || app.identity_conflict || !app.binding->confirmed ||
-            (app.local.installed && !app.local.nro.valid_nacp); break;
+        case InventoryFilter::Unidentified:
+            visible = !app.manual_update_by_catalog && (!app.binding || app.identity_conflict || !app.binding->confirmed ||
+                (app.local.installed && !app.local.nro.valid_nacp));
+            break;
         default: break;
         }
         if (visible) {
@@ -358,6 +362,9 @@ void UpdaterController::open_sources_menu() {
             }
             if (app.binding || app.has_custom_source) view_.menu_items.emplace_back(kUnbindMenuItem);
             if (!app.candidate_assets.empty()) view_.menu_items.emplace_back(kAssetMenuItem);
+            if (!app.manual_update_by_catalog) {
+                view_.menu_items.emplace_back(app.manual_update_by_user ? kResumeManagedUpdates : kSetManualUpdate);
+            }
         }
         if (app.release) view_.menu_items.emplace_back(kNotesMenuItem);
     }
@@ -380,6 +387,9 @@ void UpdaterController::select_menu_item() {
         open_notes_modal();
     } else if (item == kAssetMenuItem) {
         open_asset_picker(row_indices_[view_.selected]);
+    } else if (item == kSetManualUpdate || item == kResumeManagedUpdates) {
+        view_.busy = true;
+        worker_.start_toggle_manual_update(row_indices_[view_.selected]);
     } else if (item == "Restore Upstream Source" || item == kUnbindMenuItem || item.starts_with(kChannelMenuPrefix)) {
         view_.busy = true;
         const auto index = row_indices_[view_.selected];
@@ -561,7 +571,8 @@ void UpdaterController::open_batch_confirm() {
         if (std::binary_search(indices.begin(), indices.end(), i)) continue;
         const auto& app = raw_apps_[i];
         std::string reason = app_status_label(app);
-        if (app.binding && app.binding->source_switched_pending_install) reason = "Source replacement requires confirmation";
+        if (app.catalog_status == CatalogAppStatus::ManualUpdate) reason = app.status_detail.substr(0, app.status_detail.find('\n'));
+        else if (app.binding && app.binding->source_switched_pending_install) reason = "Source replacement requires confirmation";
         else if (app.status == UpdateStatus::NotInstalled) reason = "Separate installation required";
         else if (app.status == UpdateStatus::UpdateAvailable) {
             if (app.catalog_status == CatalogAppStatus::StaleMetadata) reason = "Stale metadata";

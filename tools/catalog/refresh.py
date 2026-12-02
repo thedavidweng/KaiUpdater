@@ -361,10 +361,16 @@ def catalog_document(now: datetime, packages: list) -> dict:
 def refresh(sources: dict, rules: dict, previous: dict, inspector: Inspector, *, workers: int = 1) -> dict:
     overrides = rules["overrides"]
     approved = []
+    manual = []
     for source in sources["sources"]:
         slug = source["repo_slug"].lower()
         override = {**overrides.get(slug, {}), **overrides.get(source["package_id"], {})}
-        if slug not in rules.get("excluded_repos", {}) and not override.get("excluded", False):
+        if slug in rules.get("excluded_repos", {}) or override.get("excluded", False):
+            continue
+        if "manual_update" in override:
+            manual.append({"repo_slug": source["repo_slug"], "github_repo_id": source["github_repo_id"],
+                           **override["manual_update"]})
+        else:
             approved.append((source, override))
     slugs = list(dict.fromkeys(source["repo_slug"] for source, _ in approved))
     repos = inspector.client.repositories(slugs)
@@ -382,6 +388,8 @@ def refresh(sources: dict, rules: dict, previous: dict, inspector: Inspector, *,
         results = [inspect_one(item) for item in approved]
     packages = [record for record in results if record is not None]
     catalog = catalog_document(inspector.now, packages)
+    if manual:
+        catalog["manual_updates"] = manual
     require_valid(schema_validator.validate_catalog(catalog))
     return catalog
 

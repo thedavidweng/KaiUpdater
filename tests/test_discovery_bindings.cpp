@@ -898,8 +898,71 @@ void test_competing_forks_identical_nacp_external_replacement() {
     assert(view.rows[0].catalog_status == Status::UpToDate);
 }
 
+void test_manual_updates() {
+    Scratch sd;
+    constexpr auto target = "switch/starship.nro";
+    constexpr auto companion = "switch/starship/loader.nro";
+    const auto initial = nro("1.0");
+    const auto update = nro("2.0");
+    put(sd.root / target, initial);
+    put(sd.root / companion, nro("1.0", "Loader"));
+    Http http;
+    const Package original{"starship", "team/starship", 78, sha256_hex(initial), initial.size(), "1.0"};
+    put(sd.config("catalog_v1.json"), catalog({original}));
+    {
+        AsyncWorker worker(http, sd.root);
+        worker.start_load_inventory();
+        auto loaded = await(worker, Kind::InventoryLoaded);
+        assert(app(loaded, target).binding && app(loaded, target).binding->confirmed);
+        worker.start_toggle_manual_update(index_of(loaded, target));
+        auto changed = await(worker, Kind::SourceChanged);
+        assert(changed.ok && app(changed, target).catalog_status == Status::ManualUpdate);
+        assert(app(changed, target).binding->repo_slug == original.repo);
+        assert(app(changed, companion).catalog_status != Status::ManualUpdate);
+    }
+    {
+        AsyncWorker worker(http, sd.root);
+        worker.start_load_inventory();
+        auto event = await(worker, Kind::InventoryLoaded);
+        assert(app(event, target).manual_update_by_user);
+        const Package newer{"starship", "team/starship", 78, sha256_hex(update), update.size()};
+        http.snapshot = catalog({newer});
+        worker.start_check_all(true);
+        event = await(worker, Kind::CheckFinished);
+        assert(app(event, target).catalog_status == Status::ManualUpdate);
+        assert(!can_install_app(app(event, target)));
+        assert(select_batch_update_indices(event.apps).empty());
+        worker.start_install_indices({index_of(event, target)});
+        assert(await(worker, Kind::BatchFinished).failed == 1);
+        assert(http.downloads.empty());
+        worker.start_toggle_manual_update(index_of(event, target));
+        event = await(worker, Kind::SourceChanged);
+        assert(event.ok && app(event, target).catalog_status == Status::UpdateAvailable);
+        assert(app(event, target).binding->repo_slug == original.repo);
+        assert(can_install_app(app(event, target)));
+
+        http.snapshot = catalog({});
+        http.snapshot.insert(http.snapshot.size() - 1,
+            R"(,"manual_updates":[{"repo_slug":"team/starship","github_repo_id":78,"reason":"Install both files together.","targets":["switch/starship/loader.nro"]}])");
+        worker.start_check_all(true);
+        event = await(worker, Kind::CheckFinished);
+        assert(app(event, target).manual_update_by_catalog);
+        assert(app(event, companion).manual_update_by_catalog);
+        assert(app(event, companion).local.entry.repo == original.repo);
+        assert(!can_install_app(app(event, target)) && !can_install_app(app(event, companion)));
+        worker.start_toggle_manual_update(index_of(event, companion));
+        assert(!await(worker, Kind::SourceChanged).ok);
+        worker.start_add_app("https://github.com/Team/Starship/releases/tag/v2.0");
+        event = await(worker, Kind::SourceChanged);
+        assert(!event.ok && event.text == "Install both files together.");
+        assert(http.downloads.empty());
+        assert(parse_nro_file(sd.root / target).display_version == "1.0");
+    }
+}
+
 int main() {
     test_discovery_and_hash_cache();
+    test_manual_updates();
     test_legacy_migration();
     test_catalog_identity_and_switching();
     test_single_heuristic_survives_restart();

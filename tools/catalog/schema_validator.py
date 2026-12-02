@@ -43,7 +43,8 @@ OVERRIDE_INSTALL_TYPES = frozenset({"nro", "single_nro_zip", "managed_resource_z
 MAX_ASSET_BYTES = 536_870_912
 MIN_ZIP_NRO_BYTES = 128
 
-CATALOG_TOP_KEYS = frozenset({"schema_version", "generated_at", "packages", "kaihen"})
+CATALOG_REQUIRED_KEYS = frozenset({"schema_version", "generated_at", "packages", "kaihen"})
+CATALOG_TOP_KEYS = CATALOG_REQUIRED_KEYS | {"manual_updates"}
 PACKAGE_KEYS = frozenset({
     "package_id",
     "github_repo_id",
@@ -101,6 +102,7 @@ OVERRIDE_KEYS = frozenset({
     "excluded",
     "exclusion_reason",
     "managed_resource_layout",
+    "manual_update",
 })
 FORBIDDEN_OVERRIDE_KEYS = frozenset({
     "sha256",
@@ -229,6 +231,7 @@ def validate_schema_document(document: Any) -> list[str]:
         return errors
     for name in (
         "CatalogPackageRecord",
+        "CatalogManualUpdate",
         "CatalogAsset",
         "ZipNro",
         "KaihenMetadata",
@@ -446,6 +449,26 @@ def _check_kaihen(value: Any, errors: list[str]) -> None:
         _err(errors, "kaihen.releases", "must be an empty array")
 
 
+def _check_manual_update(obj: dict, path: str, errors: list[str]) -> list[str]:
+    reason = obj.get("reason")
+    if not isinstance(reason, str) or not 1 <= len(reason) <= 256 or any(ord(ch) < 32 or ord(ch) == 127 for ch in reason):
+        _err(errors, f"{path}.reason", "must be a single line of 1 to 256 characters")
+    targets = obj.get("targets")
+    if not isinstance(targets, list) or not 1 <= len(targets) <= 16:
+        _err(errors, f"{path}.targets", "must contain 1 to 16 NRO paths")
+        return []
+    keys = []
+    for target in targets:
+        if (not isinstance(target, str) or not all(SD_SEGMENT.fullmatch(segment) for segment in target.split("/")) or not is_authorized_nro_target(target) or
+            not check_repo_and_asset_eligibility("example/example", target_rel=target)[0]):
+            _err(errors, f"{path}.targets", "must contain only normalized authorized NRO paths")
+        else:
+            keys.append(target.lower())
+    if len(keys) != len(set(keys)):
+        _err(errors, f"{path}.targets", "must contain unique NRO paths")
+    return keys
+
+
 def validate_catalog(document: Any) -> list[str]:
     """Validate a parsed v1/catalog.json document. Returns a list of errors."""
     errors: list[str] = []
@@ -455,7 +478,7 @@ def validate_catalog(document: Any) -> list[str]:
     extra = _unknown_keys(obj, CATALOG_TOP_KEYS)
     if extra:
         _err(errors, "catalog", f"unknown fields {extra}")
-    missing = sorted(CATALOG_TOP_KEYS - set(obj))
+    missing = sorted(CATALOG_REQUIRED_KEYS - set(obj))
     if missing:
         _err(errors, "catalog", f"missing fields {missing}")
     version = obj.get("schema_version")
@@ -478,6 +501,35 @@ def validate_catalog(document: Any) -> list[str]:
             _err(errors, "catalog.packages", "packages must be sorted by package_id")
     if "kaihen" in obj:
         _check_kaihen(obj["kaihen"], errors)
+    if "manual_updates" in obj:
+        rows = obj["manual_updates"]
+        if not isinstance(rows, list):
+            _err(errors, "catalog.manual_updates", "must be an array")
+        else:
+            repos = set()
+            repo_ids = set()
+            targets = set()
+            for index, row in enumerate(rows):
+                path = f"catalog.manual_updates[{index}]"
+                row = _require_object(row, path, errors)
+                if row is None:
+                    continue
+                if set(row) != {"repo_slug", "github_repo_id", "reason", "targets"}:
+                    _err(errors, path, "expected repo_slug, github_repo_id, reason, and targets")
+                slug, repo_id = row.get("repo_slug"), row.get("github_repo_id")
+                if (not isinstance(slug, str) or REPO_SLUG.fullmatch(slug) is None or slug.lower() in repos or
+                    not check_repo_and_asset_eligibility(slug)[0]):
+                    _err(errors, f"{path}.repo_slug", "must be a unique eligible repository")
+                else:
+                    repos.add(slug.lower())
+                if not _is_int(repo_id) or repo_id < 1 or repo_id in repo_ids:
+                    _err(errors, f"{path}.github_repo_id", "must be a unique positive repository ID")
+                else:
+                    repo_ids.add(repo_id)
+                paths = _check_manual_update(row, path, errors)
+                if targets.intersection(paths):
+                    _err(errors, f"{path}.targets", "must be unique across manual update records")
+                targets.update(paths)
     return errors
 
 
@@ -554,6 +606,12 @@ def _override_package(obj: dict[str, Any], path: str, errors: list[str]) -> None
     unknown = [key for key in extra if key not in FORBIDDEN_OVERRIDE_KEYS]
     if unknown:
         _err(errors, path, f"unknown fields {unknown}")
+    if "manual_update" in obj:
+        rule = _require_object(obj["manual_update"], f"{path}.manual_update", errors)
+        if rule is not None:
+            if set(rule) != {"reason", "targets"}:
+                _err(errors, f"{path}.manual_update", "expected reason and targets")
+            _check_manual_update(rule, f"{path}.manual_update", errors)
     if "asset_glob" in obj and (not isinstance(obj["asset_glob"], str) or not obj["asset_glob"]):
         _err(errors, f"{path}.asset_glob", "must be a non-empty string")
     if "channel" in obj and obj["channel"] not in CHANNELS:

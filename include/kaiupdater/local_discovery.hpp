@@ -32,6 +32,7 @@ struct SourceBinding {
 struct SourceBindingStore {
     std::map<std::string, SourceBinding> entries;
     std::set<std::string> unbound_targets;
+    std::set<std::string> manual_update_targets;
     bool load(const std::filesystem::path& path, std::string& error);
     bool save(const std::filesystem::path& path, std::string& error) const;
 };

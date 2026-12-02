@@ -85,6 +85,9 @@ void AsyncWorker::start_toggle_custom_channel(std::size_t index) {
 void AsyncWorker::start_unbind_source(std::size_t index) {
     enqueue({.kind = Task::Kind::UnbindSource, .index = index});
 }
+void AsyncWorker::start_toggle_manual_update(std::size_t index) {
+    enqueue({.kind = Task::Kind::ToggleManualUpdate, .index = index});
+}
 void AsyncWorker::start_select_asset(std::size_t index, std::string name) {
     enqueue({.kind = Task::Kind::SelectAsset, .index = index, .text = std::move(name)});
 }
@@ -145,6 +148,7 @@ void AsyncWorker::thread_loop() {
         case Task::Kind::RestoreUpstream: handle_source_change(task); break;
         case Task::Kind::ToggleChannel:
         case Task::Kind::UnbindSource:
+        case Task::Kind::ToggleManualUpdate:
         case Task::Kind::SelectAsset: handle_edit_source(task); break;
         case Task::Kind::AddApp: handle_add_app(task.text); break;
         case Task::Kind::ReleaseNotes: handle_release_notes(task.index); break;
@@ -268,6 +272,9 @@ ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool che
         (local.installed && (!local.nro.valid_nro || local.disk_sha256.empty() ||
                              local.nro.platform != NroPlatformTarget::Switch2 || !local.nro.valid_nacp));
 
+    const bool user_manual = bindings_.manual_update_targets.contains(rel);
+    const auto* manual_policy = find_manual_update(snapshot(), rel, binding ? binding->repo_slug : std::string_view{},
+                                                   binding ? binding->github_repo_id : 0);
     std::optional<ManagedAppStatus> resolved_custom;
     std::string verified_custom_nro_sha256;
     if (!invalid_local && binding && binding->source_kind == SourceKind::CustomRepo) {
@@ -286,7 +293,8 @@ ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool che
                 custom_status = resolve_app_status(configured, {}, self_nro_rel_path_);
             } else if (const auto fetched = fetches.find(key); fetched != fetches.end()) {
                 custom_status = resolve_app_status(configured, fetched->second, self_nro_rel_path_);
-            } else if (check_custom && !cancel_requested_.load(std::memory_order_relaxed)) {
+            } else if (check_custom && !user_manual && !manual_policy &&
+                       !cancel_requested_.load(std::memory_order_relaxed)) {
                 GitHubClient gh(http_);
                 const auto fetch = gh.fetch_release(configured.entry, config_, cache_, now_epoch(), force_refresh, &cancel_requested_);
                 fetches.emplace(key, fetch);
@@ -416,6 +424,19 @@ ManagedAppStatus AsyncWorker::plan_app(const LocalInventoryItem& local, bool che
     app.identification_level = identified.level;
     app.catalog_candidates = std::move(identified.candidates);
     app.identity_conflict = identified.identity_conflict;
+    app.manual_update_by_user = user_manual;
+    app.manual_update_by_catalog = manual_policy != nullptr;
+    if (!app.unauthorized_target && (manual_policy || user_manual)) {
+        app.catalog_status = CatalogAppStatus::ManualUpdate;
+        app.status = UpdateStatus::NotChecked;
+        app.auto_batch_eligible = false;
+        app.candidate_assets.clear();
+        app.status_detail = manual_policy ? manual_policy->reason : "You chose to update this app manually.";
+        if (manual_policy) {
+            if (app.local.entry.repo.empty()) app.local.entry.repo = manual_policy->repo_slug;
+            app.status_detail += "\nUpstream: https://github.com/" + manual_policy->repo_slug;
+        }
+    }
     return app;
 }
 
@@ -480,7 +501,8 @@ InstallResult AsyncWorker::install_app(const ManagedAppStatus& app, DownloadProg
         return result;
     }
     if (!can_install_app(app)) {
-        result.error = "This app does not have an eligible, confirmed release to install.";
+        result.error = app.catalog_status == CatalogAppStatus::ManualUpdate ? app.status_detail :
+            "This app does not have an eligible, confirmed release to install.";
         return result;
     }
     TransactionInstaller installer(sdmc_root_, self_nro_rel_path_);
@@ -661,7 +683,20 @@ void AsyncWorker::handle_edit_source(const Task& task) {
     auto definitions = custom_repos_;
     const bool unbind = task.kind == Task::Kind::UnbindSource;
     std::string message;
-    if (unbind && (app.binding || app.has_custom_source)) {
+    if (task.kind == Task::Kind::ToggleManualUpdate) {
+        auto bindings = bindings_;
+        if (app.unauthorized_target || app.protected_target || app.manual_update_by_catalog) {
+            error = "This app's update mode cannot be changed.";
+        } else {
+            if (bindings.manual_update_targets.erase(rel) == 0) {
+                bindings.manual_update_targets.insert(rel);
+                message = "Manual update enabled";
+            } else {
+                message = "KaiUpdater updates resumed";
+            }
+            if (bindings.save(config_path("bindings.json"), error)) bindings_ = std::move(bindings);
+        }
+    } else if (unbind && (app.binding || app.has_custom_source)) {
         auto bindings = bindings_;
         bindings.entries.erase(rel);
         bindings.unbound_targets.insert(rel);
@@ -694,8 +729,10 @@ void AsyncWorker::handle_edit_source(const Task& task) {
         error = "No saved source for this action.";
     }
     if (error.empty() || unbind) {
-        rebuild_inventory(error.empty() && task.kind == Task::Kind::ToggleChannel, false, rel);
-        if (error.empty() && task.kind == Task::Kind::ToggleChannel) (void)cache_.save(config_path("cache.json"), error);
+        const bool check_custom = error.empty() && (task.kind == Task::Kind::ToggleChannel ||
+            (task.kind == Task::Kind::ToggleManualUpdate && !bindings_.manual_update_targets.contains(rel)));
+        rebuild_inventory(check_custom, false, rel);
+        if (check_custom) (void)cache_.save(config_path("cache.json"), error);
     }
     publish_inventory(WorkerEvent::Kind::SourceChanged, error.empty(), error.empty() ? message : error);
 }
@@ -711,6 +748,10 @@ void AsyncWorker::handle_add_app(std::string_view input) {
     const auto source = parse_github_source(input);
     if (!source || !is_eligible_repo(source->repo_slug)) {
         fail("Enter an eligible GitHub owner/repo or release URL.");
+        return;
+    }
+    if (const auto* policy = find_manual_update(snapshot(), {}, source->repo_slug)) {
+        fail(policy->reason);
         return;
     }
     const CatalogPackageRecord* pkg = nullptr;
@@ -766,6 +807,14 @@ void AsyncWorker::handle_add_app(std::string_view input) {
     const auto& rel = entry.canonical_target_rel;
     if (!is_authorized_v1_nro_target(rel, self_nro_rel_path_) || !is_eligible_component(rel)) {
         fail("The app destination is protected or ineligible.");
+        return;
+    }
+    if (const auto* policy = find_manual_update(snapshot(), rel, entry.repo, binding.github_repo_id)) {
+        fail(policy->reason);
+        return;
+    }
+    if (bindings_.manual_update_targets.contains(rel)) {
+        fail("You chose to update this app manually.");
         return;
     }
     if (bindings_.entries.contains(rel) || std::ranges::any_of(apps_, [&](const auto& existing) {
