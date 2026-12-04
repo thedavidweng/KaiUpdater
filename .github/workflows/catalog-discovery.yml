@@ -11,21 +11,22 @@ concurrency:
   group: catalog-discovery
   cancel-in-progress: false
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   discover:
     name: Discover sources
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
       pull-requests: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Build nro-inspect
         run: make nro-inspect
@@ -80,7 +81,7 @@ jobs:
         run: python3 -m tools.catalog.schema_validator --check-repo-files
 
       - name: Upload discovery report
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: catalog-discovery-report
           path: |
@@ -91,11 +92,13 @@ jobs:
       - name: Open or update a review pull request
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.discover.outputs.pr_number }}
+          PR_HEAD: ${{ steps.discover.outputs.pr_head }}
         run: |
           set -euo pipefail
           branch="automation/catalog-discovery"
-          pr_number="${{ steps.discover.outputs.pr_number }}"
-          pr_head="${{ steps.discover.outputs.pr_head }}"
+          pr_number="$PR_NUMBER"
+          pr_head="$PR_HEAD"
           alerts="$(python3 -c 'import json; print(len(json.load(open("/tmp/discovery-report.json"))["trust_alerts"]))')"
           changed=0
           if ! git diff --quiet -- catalog/sources.json catalog/overrides.json; then

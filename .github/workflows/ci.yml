@@ -7,12 +7,18 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   host-tests:
     name: Host Tests (${{ matrix.os }})
+    permissions:
+      contents: read
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -20,7 +26,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run native host tests and verify nro-inspect
         run: make host-test-native
@@ -38,10 +46,15 @@ jobs:
 
   switch2-release-audit:
     name: Switch 2 Release Build & Artifact Audit
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Build Switch 2 Release NRO and run artifact audit in pinned container
         run: make docker-build
@@ -60,7 +73,7 @@ jobs:
           (cd dist/release && sha256sum -c SHA256SUMS)
 
       - name: Upload release and debug symbol artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kaiupdater-release-artifacts
           path: |
